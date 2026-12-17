@@ -53,6 +53,9 @@
   .small { font-size:13px; color:var(--muted); }
   a { color:var(--accent); }
   .hidden { display:none !important; }
+  .mic-state { font-size:14px; text-align:center; margin:8px 0 0; color:var(--muted); }
+  .mic-state.live { color:var(--rec); font-weight:600; }
+  .mic-state.err { color:var(--err); }
   .answer { margin-top:12px; padding:12px 14px; border-radius:12px; background:var(--bg); border:1px solid var(--line); text-align:center; }
   .answer .aw { font-size:20px; font-weight:600; }
   .answer .at { font-size:24px; font-weight:700; color:var(--accent); margin-top:2px; }
@@ -99,6 +102,7 @@
       <div class="at" id="answerText"></div>
       <div class="ah" id="answerHint"></div>
     </div>
+    <p class="mic-state" id="micState" hidden></p>
     <p class="hint" id="readHint" hidden>Lesemodus: Sprich den Satz und danach das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Stille wird automatisch gespeichert. Der Bildschirm bleibt an.</p>
   </div>
 
@@ -259,12 +263,31 @@ let readBuffer = "", silenceTimer = null, wakeLock = null;
 if (!SR) {
   $("micBtn").disabled = true; $("readBtn").disabled = true;
   $("micBtn").title = $("readBtn").title = "Spracherkennung wird von diesem Browser nicht unterstützt";
+  micState("Dieser Browser kann keine Sprache erkennen – bitte die Seite in Google Chrome öffnen.", "err");
+}
+
+const SR_ERRORS = {
+  "no-speech": "Nichts gehört – näher ans Handy sprechen.",
+  "audio-capture": "Kein Mikrofon verfügbar – nutzt eine andere App gerade das Mikrofon?",
+  "not-allowed": "Mikrofon nicht erlaubt: Chrome → ⋮ → Einstellungen → Website-Einstellungen → Mikrofon → diese Seite erlauben.",
+  "service-not-allowed": "Spracherkennung nicht erlaubt: In Android „Spracherkennung von Google“ prüfen (Einstellungen → Apps → Google).",
+  "network": "Spracherkennung braucht Internet.",
+  "language-not-supported": "Sprache nicht unterstützt – in ⚙︎ auf „Englisch (US)“ stellen.",
+};
+let quickEnds = 0;
+
+function micState(text, kind = "") {
+  const el = $("micState"); el.hidden = !text; el.textContent = text; el.className = "mic-state " + kind;
 }
 
 function startRec() {
   const r = new SR(); rec = r;
+  let heard = false; const t0 = Date.now();
   r.lang = cfg().lang; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  r.onstart = () => micState("🎙 hört zu …", "live");
+  r.onspeechstart = () => { heard = true; micState("🎙 höre dich …", "live"); };
   r.onresult = ev => {
+    heard = true; quickEnds = 0;
     let interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const t = ev.results[i][0].transcript;
@@ -273,12 +296,24 @@ function startRec() {
     $("interim").textContent = interim;
   };
   r.onerror = ev => {
-    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-      setStatus("Mikrofon nicht erlaubt – in den Browser-Einstellungen freigeben.", "err"); stopListening();
-    } else if (ev.error === "network") { setStatus("Spracherkennung braucht Internet.", "err"); }
+    if (ev.error === "aborted") return;
+    const msg = SR_ERRORS[ev.error] || ("Spracherkennung: " + ev.error);
+    if (ev.error === "no-speech") { if (mode === "single") micState(msg, "err"); return; }   // im Lesemodus normal
+    micState(msg, "err");
+    if (["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"].includes(ev.error)) stopListening(true);
   };
-  r.onend = () => { if (rec === r) rec = null; if (mode && !speaking) setTimeout(resumeRec, 150); };
-  r.start();
+  r.onend = () => {
+    if (rec === r) rec = null;
+    // Endet die Erkennung immer sofort wieder, ohne etwas zu hören, stimmt etwas nicht: nicht endlos neu starten.
+    quickEnds = (!heard && Date.now() - t0 < 1500) ? quickEnds + 1 : 0;
+    if (quickEnds >= 5) {
+      micState("Die Spracherkennung startet nicht richtig. Prüfe die Mikrofon-Erlaubnis für Chrome und ob „Spracherkennung von Google“ installiert ist.", "err");
+      stopListening(true); quickEnds = 0; return;
+    }
+    if (mode && !speaking) setTimeout(resumeRec, 400);
+  };
+  try { r.start(); }
+  catch (e) { micState("Spracherkennung konnte nicht starten: " + (e.message || e), "err"); throw e; }
 }
 
 function resumeRec() { if (mode && !speaking && !rec) { try { startRec(); } catch {} } }
@@ -307,13 +342,13 @@ function startListening(m) {
   $("readBtn").textContent = m === "read" ? "■ Lesemodus beenden" : "📖 Lesemodus";
   $("readHint").hidden = m !== "read"; $("pauseText").textContent = cfg().pause;
   $("entryCard").classList.toggle("read-mode", m === "read");
-  try { startRec(); } catch (e) { setStatus("Spracherkennung konnte nicht starten.", "err"); stopListening(); return; }
+  try { startRec(); } catch (e) { stopListening(true); return; }
   if (m === "read" && "wakeLock" in navigator) {
     navigator.wakeLock.request("screen").then(l => { if (mode === "read") wakeLock = l; else l.release(); }).catch(() => {});
   }
 }
 
-function stopListening() {
+function stopListening(keepState) {
   const wasRead = mode === "read";
   mode = null;
   try { rec && rec.stop(); } catch {}
@@ -327,6 +362,7 @@ function stopListening() {
   $("micBtn").classList.remove("on"); $("readBtn").classList.remove("on");
   $("micBtn").textContent = "🎤 Sprechen"; $("readBtn").textContent = "📖 Lesemodus";
   $("readHint").hidden = true; $("entryCard").classList.remove("read-mode"); $("interim").textContent = "";
+  if (keepState !== true) micState("");
 }
 
 $("micBtn").onclick = () => mode === "single" ? stopListening() : startListening("single");
