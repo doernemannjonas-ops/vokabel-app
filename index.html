@@ -89,7 +89,7 @@
       <div class="interim" id="interim"></div>
     </div>
     <div class="field">
-      <label for="wort">Wort <span class="small">(optional – sonst nach dem Satz „Vokabel …“ sagen)</span></label>
+      <label for="wort">Wort <span class="small">(optional – sonst nach dem Satz „word …“ sagen)</span></label>
       <input id="wort" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="loiter">
     </div>
     <div class="field">
@@ -109,7 +109,7 @@
       <button class="wrong" id="answerDelete" type="button" hidden>✕ Falsch erkannt – löschen</button>
     </div>
     <p class="mic-state" id="micState" hidden></p>
-    <p class="hint" id="readHint" hidden>Sprich den Satz, dann „Vokabel“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
+    <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
   </div>
 
   <div class="card">
@@ -134,7 +134,12 @@
     <p class="small">Wird nur auf diesem Handy gespeichert. Rechte: nur dieses Repo, „Contents: Read and write“.</p>
   </div>
   <div class="field">
-    <label for="sLang">Spracherkennung</label>
+    <label for="sEngine">Spracherkennung</label>
+    <select id="sEngine"><option value="gemini">Gemini hört zu (genauer, empfohlen)</option><option value="browser">Browser (Text läuft live mit, ungenauer)</option></select>
+    <p class="small">Gemini braucht den Gemini-Schlüssel unten.</p>
+  </div>
+  <div class="field">
+    <label for="sLang">Englisch-Variante</label>
     <select id="sLang"><option value="en-GB">Englisch (UK)</option><option value="en-US">Englisch (US)</option></select>
   </div>
   <div class="field">
@@ -165,7 +170,7 @@ const LS = {
 };
 const cfg = () => ({ repo: LS.get("repo", ""), token: LS.get("token", ""), lang: LS.get("lang", "en-GB"),
                      gemini: LS.get("gemini", ""), speak: LS.get("speak", true), pause: LS.get("pause", 3),
-                     model: LS.get("geminiModel", "gemini-2.5-flash-lite") });
+                     model: LS.get("geminiModel", "gemini-2.5-flash-lite"), engine: LS.get("engine", "gemini") });
 
 // ------------------------------------------------------------ Liste & Warteschlange
 let items = LS.get("items", []);   // [{entry, status: wait|ok|err, msg}]
@@ -206,21 +211,24 @@ function localIso(d = new Date()) {
   const p = n => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
-function b64(str) {
-  const bytes = new TextEncoder().encode(str); let bin = "";
-  bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin);
+function bytesToB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
+function b64(str) { return bytesToB64(new TextEncoder().encode(str)); }
 
-function addEntry(satz, wort) {
+function addEntry(satz, wort, quick) {
   satz = satz.trim(); wort = wort.trim();
   if (!satz && !wort) { setStatus("Bitte Satz oder Wort eingeben.", "err"); return false; }
   const iso = localIso();
   const id = iso.replace(/[-:]/g, "").replace("T", "-") + "-" + slug(wort || "diktat") + "-" + Math.random().toString(36).slice(2, 5);
   const entry = { id, wort, satz, quelle: $("quelle").value.trim(), erstellt: iso, app: "web" };
   const item = { entry, status: "wait" };
+  if (quick) item.quick = quick;
   items.unshift(item); saveItems(); render();
   flush();
-  quickTranslate(item);
+  if (quick) announce(item); else quickTranslate(item);
   return true;
 }
 
@@ -315,7 +323,8 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, mode = null;          // mode: "single" | "read" | null
 let readBuffer = "", silenceTimer = null, wakeLock = null;
 
-if (!SR) {
+const HAS_MIC = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+if (!SR && !HAS_MIC) {
   $("micBtn").disabled = true; $("readBtn").disabled = true;
   $("micBtn").title = $("readBtn").title = "Spracherkennung wird von diesem Browser nicht unterstützt";
   micState("Dieser Browser kann keine Sprache erkennen – bitte die Seite in Google Chrome öffnen.", "err");
@@ -372,7 +381,7 @@ function startRec() {
   catch (e) { micState("Spracherkennung konnte nicht starten: " + (e.message || e), "err"); throw e; }
 }
 
-function resumeRec() { if (mode && !speaking && !rec) { try { startRec(); } catch {} } }
+function resumeRec() { if (engine === "browser" && mode && !speaking && !rec) { try { startRec(); } catch {} } }
 
 // Nach einer Sprechpause automatisch speichern (Lesemodus: weiter zuhören, Sprechen: danach aufhören)
 function armSilence() {
@@ -400,8 +409,11 @@ function onFinal(t) {
   armSilence();
 }
 
+let engine = "browser";
 function startListening(m) {
-  if (!SR) return;
+  const c = cfg();
+  engine = (c.engine === "gemini" && c.gemini && HAS_MIC) ? "gemini" : "browser";
+  if (engine === "browser" && !SR) { micState("Spracherkennung braucht den Gemini-Schlüssel (⚙︎) oder Google Chrome.", "err"); return; }
   stopListening();
   mode = m;
   $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
@@ -409,7 +421,16 @@ function startListening(m) {
   $("readBtn").textContent = m === "read" ? "■ Lesemodus beenden" : "📖 Lesemodus";
   $("readHint").hidden = false; $("readExtra").hidden = m !== "read"; $("pauseText").textContent = cfg().pause;
   $("entryCard").classList.toggle("read-mode", m === "read");
-  try { startRec(); } catch (e) { stopListening(true); return; }
+  if (engine === "gemini") {
+    startGeminiAudio().catch(e => {
+      micState(e && e.name === "NotAllowedError"
+        ? "Mikrofon nicht erlaubt: Chrome → ⋮ → Einstellungen → Website-Einstellungen → Mikrofon → diese Seite erlauben."
+        : "Mikrofon konnte nicht starten: " + (e && e.message || e), "err");
+      stopListening(true);
+    });
+  } else {
+    try { startRec(); } catch (e) { stopListening(true); return; }
+  }
   if (m === "read" && "wakeLock" in navigator) {
     navigator.wakeLock.request("screen").then(l => { if (mode === "read") wakeLock = l; else l.release(); }).catch(() => {});
   }
@@ -417,6 +438,8 @@ function startListening(m) {
 
 function stopListening(keepState) {
   const wasRead = mode === "read";
+  if (engine === "gemini" && seg) finishSegment(true);   // angefangenen Satz noch auswerten
+  stopGeminiAudio();
   mode = null;
   try { rec && rec.stop(); } catch {}
   rec = null;
@@ -443,7 +466,7 @@ document.addEventListener("visibilitychange", async () => {
 // ------------------------------------------------------------ Einstellungen
 function openSettings() {
   const c = cfg(); $("sRepo").value = c.repo; $("sToken").value = c.token; $("sLang").value = c.lang;
-  $("sGemini").value = c.gemini; $("sSpeak").checked = c.speak; $("sPause").value = String(c.pause);
+  $("sGemini").value = c.gemini; $("sSpeak").checked = c.speak; $("sPause").value = String(c.pause); $("sEngine").value = c.engine;
   $("sStatus").textContent = ""; $("settings").showModal();
 }
 $("openSettings").onclick = openSettings; $("setupBtn").onclick = openSettings;
@@ -451,7 +474,7 @@ $("settings").addEventListener("click", e => { if (e.target === $("settings")) $
 function storeSettings() {
   LS.set("repo", $("sRepo").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, ""));
   LS.set("token", $("sToken").value.trim()); LS.set("lang", $("sLang").value);
-  LS.set("gemini", $("sGemini").value.trim()); LS.set("speak", $("sSpeak").checked); LS.set("pause", Number($("sPause").value));
+  LS.set("gemini", $("sGemini").value.trim()); LS.set("speak", $("sSpeak").checked); LS.set("pause", Number($("sPause").value)); LS.set("engine", $("sEngine").value);
 }
 $("sSave").onclick = () => { storeSettings(); $("settings").close(); items.forEach(i => { if (i.status === "err") i.status = "wait"; }); saveItems(); flush(); };
 $("sTest").onclick = async () => {
@@ -486,12 +509,17 @@ async function geminiQuick(satz, wort) {
   const c = cfg();
   const prompt = `A German reader of an English book dictated a sentence and the unknown word (by voice, may contain recognition errors).
 Sentence: ${satz || "-"}
-Word: ${wort || "(not given separately - it is usually the last word(s) said after the sentence, often after the German trigger word 'Vokabel', which speech recognition may write as 'vocabul', 'vocable', 'focal' or similar - never treat the trigger word itself as the word)"}
+Word: ${wort || "(not given separately - it is the word(s) said after the trigger word 'word' at the end, or after the German 'Vokabel' (speech recognition may write 'vocabul', 'vocable', 'focal'); never treat the trigger word itself as the word)"}
 Return JSON: "wort" = the English word or phrase in base form; "uebersetzung" = the German translation that fits THIS sentence, 1-3 words, no explanation.`;
   const body = { contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: { temperature: 0, maxOutputTokens: 200, responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: { wort: { type: "STRING" }, uebersetzung: { type: "STRING" } }, required: ["wort", "uebersetzung"] } } };
-  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 10000);
+  return geminiJson(body, 10000);
+}
+
+async function geminiJson(body, timeoutMs) {
+  const c = cfg();
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     let r = await geminiCall(c.model, body, ctrl.signal);
     if (r.status === 404) {   // Modell gibt es nicht mehr: aktuelles Flash-Lite suchen
@@ -526,11 +554,16 @@ function pickVoice(lang) {
 }
 
 function say(word, translation) {
+  speakParts([[word, cfg().lang], [translation, "de-DE"]]);
+}
+function sayText(text) { try { speakParts([[text, "de-DE"]]); } catch { speaking = false; } }
+
+function speakParts(parts) {
   if (!("speechSynthesis" in window)) return;
-  speaking = true;
+  speaking = true; seg = null;
   try { rec && rec.stop(); } catch {}          // nicht die eigene Ansage mit aufnehmen
   if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
-  const parts = [[word, cfg().lang], [translation, "de-DE"]].filter(p => p[0]);
+  parts = parts.filter(p => p[0]);
   let left = parts.length;
   const done = () => { if (--left <= 0) { speaking = false; setTimeout(resumeRec, 300); } };
   // Kurz warten (Mikrofon → Lautsprecher umschalten), dann eine stumme Mini-Ansage zum
@@ -565,7 +598,149 @@ async function quickTranslate(item) {
     showAnswer(item.entry.wort || "", "", "Keine Sofort-Übersetzung: " + e.message + " – die Karte kommt trotzdem.", item.entry.id);
   }
 }
+function announce(item) {
+  const q = item.quick;
+  showAnswer(q.wort, q.uebersetzung, "", item.entry.id);
+  if (cfg().speak) { try { say(q.wort, q.uebersetzung); } catch { speaking = false; } }
+}
 if ("speechSynthesis" in window) speechSynthesis.getVoices();   // Stimmen vorladen
+
+// ------------------------------------------------------------ Gemini hört zu (Audio statt Browser-Erkennung)
+// Pegelbasierte Erkennung: Sprache beginnt, wenn es lauter als das Grundrauschen wird; nach der
+// eingestellten Pause geht der Abschnitt als WAV an Gemini, das Satz, Wort und Übersetzung liefert.
+const VAD = { minSpeechMs: 700, maxMs: 30000, preRollMs: 500, minLevel: 0.012 };
+let ga = null, seg = null, preRoll = [], noiseFloor = 0.008, processing = 0;
+
+async function startGeminiAudio() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+    echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  node.onaudioprocess = ev => onAudio(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
+  src.connect(node); node.connect(ctx.destination);      // Ausgang bleibt stumm
+  if (!mode) { stream.getTracks().forEach(t => t.stop()); ctx.close(); return; }
+  ga = { stream, ctx, src, node };
+  seg = null; preRoll = [];
+  micState("🎙 hört zu …", "live");
+}
+
+function stopGeminiAudio() {
+  if (!ga) return;
+  try { ga.node.disconnect(); ga.src.disconnect(); } catch {}
+  ga.stream.getTracks().forEach(t => t.stop());
+  ga.ctx.close().catch(() => {});
+  ga = null; seg = null; preRoll = [];
+}
+
+function onAudio(data, rate) {
+  if (!mode || !ga) return;
+  if (speaking) { seg = null; preRoll = []; return; }      // eigene Ansage nicht aufnehmen
+  const frame = new Float32Array(data);
+  const ms = frame.length / rate * 1000;
+  let sum = 0; for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
+  const rms = Math.sqrt(sum / frame.length);
+  const loud = rms > Math.max(VAD.minLevel, noiseFloor * 3);
+  if (!seg) {
+    if (!loud) noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+    preRoll.push(frame);
+    while (preRoll.length * ms > VAD.preRollMs && preRoll.length > 1) preRoll.shift();
+    if (loud) {
+      seg = { chunks: preRoll.slice(), rate, speechMs: ms, silenceMs: 0, totalMs: preRoll.length * ms };
+      preRoll = [];
+      micState("🎙 höre dich …", "live");
+    }
+    return;
+  }
+  seg.chunks.push(frame); seg.totalMs += ms;
+  if (loud) { seg.speechMs += ms; seg.silenceMs = 0; } else seg.silenceMs += ms;
+  if (seg.silenceMs >= cfg().pause * 1000 || seg.totalMs >= VAD.maxMs) finishSegment();
+}
+
+function finishSegment(stopping) {
+  const s = seg; seg = null;
+  if (!s) return;
+  if (s.speechMs < VAD.minSpeechMs) { if (mode && !stopping) micState("🎙 hört zu …", "live"); return; }   // Husten, Klopfen …
+  const m = mode;
+  beep();
+  if (m === "single" && !stopping) stopListening(true);
+  processAudio(encodeWav(s.chunks, s.rate), m);
+}
+
+function encodeWav(chunks, inRate, outRate = 16000) {
+  let len = 0; for (const c of chunks) len += c.length;
+  const all = new Float32Array(len); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = inRate / outRate, n = Math.floor(len / ratio);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (off, t) => { for (let i = 0; i < t.length; i++) v.setUint8(off + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {                  // Mittelwert je Fenster = einfache Tiefpass-Verkleinerung
+    const a = Math.floor(i * ratio), b = Math.min(len, Math.floor((i + 1) * ratio));
+    let acc = 0; for (let j = a; j < b; j++) acc += all[j];
+    const x = Math.max(-1, Math.min(1, acc / Math.max(1, b - a)));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return bytesToB64(new Uint8Array(buf));
+}
+
+let beepCtx = null;      // eigener Kontext: der Ton soll auch klingen, wenn das Mikrofon schon geschlossen ist
+function beep() {
+  try {
+    const ctx = beepCtx || (beepCtx = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === "suspended") ctx.resume();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.04;
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.08);
+  } catch {}
+}
+
+async function geminiAudio(wavB64) {
+  const prompt = `The audio is a German native speaker reading aloud from an English book. They read a sentence
+(or part of one), then say the trigger word "word" (sometimes the German "Vokabel") and then the English
+word or phrase they do not know. Use the sentence as context to understand rare words correctly.
+Return JSON:
+- status: "ok" if you can identify the unknown word; "kein_signalwort" if the audio does not follow this
+  pattern (silence, noise, unrelated talk, no trigger word); "unklar" if the pattern is there but the
+  unknown word cannot be understood.
+- satz: the English sentence as it most likely appears in the book (fix slips, add punctuation), WITHOUT
+  the trigger word and the repeated word. Empty if no sentence was read.
+- wort: the unknown word or phrase in base form (loitered -> loiter, phrasal verbs as a whole). Never the
+  trigger word itself.
+- uebersetzung: the German translation that fits this sentence, 1-3 words.`;
+  const body = { contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: wavB64 } }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 400, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: {
+        status: { type: "STRING", enum: ["ok", "kein_signalwort", "unklar"] },
+        satz: { type: "STRING" }, wort: { type: "STRING" }, uebersetzung: { type: "STRING" } },
+        required: ["status", "satz", "wort", "uebersetzung"] } } };
+  return geminiJson(body, 25000);
+}
+
+async function processAudio(wavB64, m) {
+  processing++;
+  micState("⏳ verarbeite …", "live");
+  try {
+    const r = await geminiAudio(wavB64);
+    if (r.status === "ok" && r.wort) {
+      addEntry(r.satz || "", r.wort, { wort: r.wort, uebersetzung: r.uebersetzung });
+      setStatus(`Gespeichert: ${r.wort}` + (m === "read" ? " – weiterlesen" : ""), "ok");
+    } else if (r.status === "unklar" || m === "single") {
+      showAnswer("", "", "Nicht verstanden – bitte wiederholen: Satz, dann „word“ und das Wort.");
+      sayText("Nicht verstanden, bitte wiederholen.");
+    }   // Lesemodus ohne Signalwort: still ignorieren (Husten, Gespräche …)
+  } catch (e) {
+    showAnswer("", "", "Erkennung fehlgeschlagen: " + e.message + " – bitte wiederholen.");
+    sayText("Fehler bei der Erkennung, bitte wiederholen.");
+  } finally {
+    processing--;
+    if (mode && engine === "gemini") micState("🎙 hört zu …", "live");
+    else if (!processing) micState("");
+  }
+}
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 render(); flush();
