@@ -47,6 +47,11 @@
   li:first-child { border-top:none; }
   li .w { font-weight:600; } li .s { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   li .st { flex:none; font-size:13px; }
+  li .right { flex:none; display:flex; align-items:center; gap:4px; }
+  .del-btn { background:none; border:none; color:var(--muted); font-size:18px; padding:4px 6px; cursor:pointer; }
+  .st.del { color:var(--muted); }
+  .answer .wrong { margin-top:10px; background:none; border:1px solid var(--line); color:var(--err);
+                   border-radius:10px; padding:8px 14px; font:500 14px system-ui, sans-serif; cursor:pointer; }
   .st.ok { color:var(--ok); } .st.wait { color:var(--warn); } .st.err { color:var(--err); }
   dialog { border:none; border-radius:16px; padding:18px; width:min(92vw,480px); background:var(--card); color:var(--text); }
   dialog::backdrop { background:rgba(0,0,0,.45); }
@@ -101,6 +106,7 @@
       <div class="aw" id="answerWord"></div>
       <div class="at" id="answerText"></div>
       <div class="ah" id="answerHint"></div>
+      <button class="wrong" id="answerDelete" type="button" hidden>✕ Falsch erkannt – löschen</button>
     </div>
     <p class="mic-state" id="micState" hidden></p>
     <p class="hint" id="readHint" hidden>Sprich den Satz, dann „Vokabel“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
@@ -176,12 +182,19 @@ function render() {
     const s = document.createElement("div"); s.className = "s"; s.textContent = it.entry.satz || "";
     left.append(w, s);
     const st = document.createElement("span");
-    st.className = "st " + it.status;
-    st.textContent = it.status === "ok" ? "✓ gesendet" : it.status === "wait" ? "⏳ wartet" : "⚠ " + (it.msg || "Fehler");
-    li.append(left, st); list.append(li);
+    st.className = "st " + (it.del ? "del" : it.status);
+    st.textContent = it.del ? "🗑 wird gelöscht" : it.status === "ok" ? "✓ gesendet" : it.status === "wait" ? "⏳ wartet" : "⚠ " + (it.msg || "Fehler");
+    const right = document.createElement("div"); right.className = "right"; right.append(st);
+    if (!it.del) {
+      const b = document.createElement("button"); b.className = "del-btn"; b.type = "button";
+      b.textContent = "🗑"; b.setAttribute("aria-label", "Löschen");
+      b.onclick = () => { if (confirm(`„${it.entry.wort || qw || "Diktat"}“ löschen? Auch eine schon angelegte Anki-Karte wird entfernt.`)) requestDelete(it.entry.id); };
+      right.append(b);
+    }
+    li.append(left, right); list.append(li);
   }
   $("emptyList").hidden = items.length > 0;
-  const pending = items.filter(i => i.status !== "ok").length;
+  const pending = items.filter(i => i.status !== "ok" && !i.del).length;
   $("queueInfo").textContent = pending ? `${pending} noch nicht gesendet` : "";
   const c = cfg(); $("setupNotice").hidden = !!(c.repo && c.token);
 }
@@ -211,13 +224,54 @@ function addEntry(satz, wort) {
   return true;
 }
 
+function requestDelete(id) {
+  const it = items.find(i => i.entry.id === id);
+  if (!it) return;
+  it.del = true; saveItems(); render();
+  if (answerItemId === id) { $("answer").hidden = true; try { speechSynthesis.cancel(); } catch {} }
+  setStatus("Wird gelöscht …");
+  flush();
+}
+
+function gh(path, opts = {}) {
+  const c = cfg();
+  return fetch(`https://api.github.com/repos/${c.repo}/contents/${path}`, { ...opts,
+    headers: { Authorization: `Bearer ${c.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
+}
+
+async function deleteRemote(it) {
+  const id = it.entry.id;
+  // 1) Noch in der Warteschlange? Dann dort entfernen.
+  const r = await gh(`inbox/${id}.json`);
+  if (r.ok) {
+    const { sha } = await r.json();
+    const d = await gh(`inbox/${id}.json`, { method: "DELETE", body: JSON.stringify({ message: `Löschen: ${it.entry.wort || "Diktat"} (App)`, sha }) });
+    if (!d.ok && d.status !== 404) throw new Error("HTTP " + d.status);
+  } else if (r.status !== 404) throw new Error("HTTP " + r.status);
+  // 2) Immer auch einen Löschauftrag ablegen – falls die Karte schon (oder gerade) in Anki angelegt wird.
+  const p = await gh(`loeschen/${id}.json`, { method: "PUT", body: JSON.stringify({
+    message: `Löschauftrag: ${it.entry.wort || (it.quick && it.quick.wort) || "Diktat"} (App)`,
+    content: b64(JSON.stringify({ id, wort: it.entry.wort || (it.quick && it.quick.wort) || "", angefordert: localIso() }, null, 2) + "\n") }) });
+  if (!p.ok && p.status !== 422) throw new Error("HTTP " + p.status);
+}
+
 let flushing = false;
 async function flush() {
   const c = cfg();
-  if (flushing || !c.repo || !c.token || !navigator.onLine) { render(); return; }
+  if (flushing) return;
+  // Nie gesendete Wörter einfach lokal entfernen
+  const before = items.length;
+  items = items.filter(i => !(i.del && i.status !== "ok"));
+  if (items.length !== before) { saveItems(); setStatus("Gelöscht ✓", "ok"); }
+  if (!c.repo || !c.token || !navigator.onLine) { render(); return; }
   flushing = true;
   try {
-    for (const it of items.filter(i => i.status !== "ok").reverse()) {
+    for (const it of items.filter(i => i.del)) {
+      try { await deleteRemote(it); items = items.filter(i => i !== it); saveItems(); setStatus("Gelöscht ✓ – eine schon angelegte Anki-Karte verschwindet in 1–3 Minuten", "ok"); }
+      catch { break; }        // offline o. Ä.: später erneut
+      render();
+    }
+    for (const it of items.filter(i => i.status !== "ok" && !i.del).reverse()) {
       try {
         const r = await fetch(`https://api.github.com/repos/${c.repo}/contents/inbox/${it.entry.id}.json`, {
           method: "PUT",
@@ -458,8 +512,11 @@ Return JSON: "wort" = the English word or phrase in base form; "uebersetzung" = 
   } finally { clearTimeout(timer); }
 }
 
-function showAnswer(word, text, hint) {
+let answerItemId = null;
+$("answerDelete").onclick = () => { if (answerItemId) requestDelete(answerItemId); };
+function showAnswer(word, text, hint, itemId) {
   $("answer").hidden = false;
+  answerItemId = itemId || null; $("answerDelete").hidden = !itemId;
   $("answerWord").textContent = word || ""; $("answerText").textContent = text || ""; $("answerHint").textContent = hint || "";
 }
 
@@ -496,15 +553,16 @@ function say(word, translation) {
 async function quickTranslate(item) {
   const c = cfg();
   if (!c.speak || !c.gemini) return;
-  showAnswer(item.entry.wort || "…", "", "übersetze …");
+  showAnswer(item.entry.wort || "…", "", "übersetze …", item.entry.id);
   try {
     const q = await geminiQuick(item.entry.satz, item.entry.wort);
     item.quick = { wort: q.wort, uebersetzung: q.uebersetzung };
     saveItems(); render();
-    showAnswer(q.wort, q.uebersetzung, "");
+    if (item.del) return;        // inzwischen gelöscht
+    showAnswer(q.wort, q.uebersetzung, "", item.entry.id);
     try { say(q.wort, q.uebersetzung); } catch { speaking = false; resumeRec(); }
   } catch (e) {
-    showAnswer(item.entry.wort || "", "", "Keine Sofort-Übersetzung: " + e.message + " – die Karte kommt trotzdem.");
+    showAnswer(item.entry.wort || "", "", "Keine Sofort-Übersetzung: " + e.message + " – die Karte kommt trotzdem.", item.entry.id);
   }
 }
 if ("speechSynthesis" in window) speechSynthesis.getVoices();   // Stimmen vorladen
