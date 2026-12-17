@@ -58,6 +58,12 @@
   .small { font-size:13px; color:var(--muted); }
   a { color:var(--accent); }
   .hidden { display:none !important; }
+  #dimBtn { width:100%; margin-bottom:10px; }
+  #dimOverlay { position:fixed; inset:0; background:#000; z-index:9999; display:flex; align-items:center;
+                justify-content:center; cursor:none; touch-action:none; }
+  #dimOverlay[hidden] { display:none; }
+  #dimOverlay p { color:#555; font:15px system-ui, sans-serif; opacity:0; transition:opacity .3s; text-align:center; padding:20px; }
+  #dimOverlay p.show { opacity:1; }
   .mic-state { font-size:14px; text-align:center; margin:8px 0 0; color:var(--muted); }
   .mic-state.live { color:var(--rec); font-weight:600; }
   .mic-state.err { color:var(--err); }
@@ -100,6 +106,7 @@
       <button class="secondary mic" id="micBtn" type="button">🎤 Sprechen</button>
       <button class="secondary mic" id="readBtn" type="button">📖 Lesemodus</button>
     </div>
+    <button class="secondary" id="dimBtn" type="button" hidden>🌙 Bildschirm abdunkeln</button>
     <button class="primary" id="saveBtn" type="button">Speichern</button>
     <div class="status" id="status" role="status"></div>
     <div class="answer" id="answer" hidden aria-live="polite">
@@ -121,6 +128,7 @@
     <p class="small" id="emptyList">Noch keine Wörter.</p>
   </div>
 </main>
+<div id="dimOverlay" hidden><p id="dimHint">Zweimal tippen zum Aufwecken</p></div>
 
 <dialog id="settings">
   <h2 style="margin-top:0;font-size:19px">Einstellungen</h2>
@@ -419,7 +427,7 @@ function startListening(m) {
   $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
   $("micBtn").textContent = m === "single" ? "■ Stopp" : "🎤 Sprechen";
   $("readBtn").textContent = m === "read" ? "■ Lesemodus beenden" : "📖 Lesemodus";
-  $("readHint").hidden = false; $("readExtra").hidden = m !== "read"; $("pauseText").textContent = cfg().pause;
+  $("readHint").hidden = false; $("readExtra").hidden = m !== "read"; $("dimBtn").hidden = m !== "read"; $("pauseText").textContent = cfg().pause;
   $("entryCard").classList.toggle("read-mode", m === "read");
   if (engine === "gemini") {
     startGeminiAudio().catch(e => {
@@ -452,6 +460,7 @@ function stopListening(keepState) {
   $("micBtn").classList.remove("on"); $("readBtn").classList.remove("on");
   $("micBtn").textContent = "🎤 Sprechen"; $("readBtn").textContent = "📖 Lesemodus";
   $("readHint").hidden = true; $("entryCard").classList.remove("read-mode"); $("interim").textContent = "";
+  $("dimBtn").hidden = true; undim();
   if (keepState !== true) micState("");
 }
 
@@ -741,6 +750,30 @@ async function processAudio(wavB64, m) {
     else if (!processing) micState("");
   }
 }
+
+// ------------------------------------------------------------ Bildschirm abdunkeln (Lesemodus)
+// Komplett schwarz: Auf OLED-Displays leuchten schwarze Pixel nicht – fast wie ausgeschaltet.
+// Die App hört weiter zu; Rückmeldung kommt per Ton und Ansage.
+let dimTapAt = 0, dimHintTimer;
+function dim() {
+  $("dimOverlay").hidden = false; $("dimHint").classList.remove("show");
+  const el = document.documentElement;
+  if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+function undim() {
+  if ($("dimOverlay").hidden) return;
+  $("dimOverlay").hidden = true;
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+}
+$("dimBtn").onclick = dim;
+$("dimOverlay").addEventListener("pointerdown", ev => {
+  ev.preventDefault();
+  const now = Date.now();
+  if (now - dimTapAt < 2500) { dimTapAt = 0; undim(); return; }   // zweiter Tipp: aufwecken
+  dimTapAt = now;
+  $("dimHint").classList.add("show");                               // erster Tipp: nur kurz Hinweis zeigen
+  clearTimeout(dimHintTimer); dimHintTimer = setTimeout(() => $("dimHint").classList.remove("show"), 2500);
+});
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 render(); flush();
