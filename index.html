@@ -423,18 +423,25 @@ function say(word, translation) {
   if (!("speechSynthesis" in window)) return;
   speaking = true;
   try { rec && rec.stop(); } catch {}          // nicht die eigene Ansage mit aufnehmen
-  speechSynthesis.cancel();
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   const parts = [[word, cfg().lang], [translation, "de-DE"]].filter(p => p[0]);
   let left = parts.length;
   const done = () => { if (--left <= 0) { speaking = false; setTimeout(resumeRec, 300); } };
-  for (const [text, lang] of parts) {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang; const v = pickVoice(lang); if (v) u.voice = v;
-    u.rate = lang === "de-DE" ? 1.05 : 0.95;
-    u.onend = done; u.onerror = done;
-    speechSynthesis.speak(u);
-  }
-  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); } }, 8000);   // Sicherheitsnetz
+  // Kurz warten (Mikrofon → Lautsprecher umschalten), dann eine stumme Mini-Ansage zum
+  // Aufwecken der Audio-Ausgabe, damit der Anfang des Wortes nicht abgeschnitten wird.
+  setTimeout(() => {
+    const warm = new SpeechSynthesisUtterance(".");
+    warm.volume = 0; warm.rate = 2; warm.lang = cfg().lang;
+    speechSynthesis.speak(warm);
+    for (const [text, lang] of parts) {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang; const v = pickVoice(lang); if (v) u.voice = v;
+      u.rate = lang === "de-DE" ? 1.05 : 0.9;
+      u.onend = done; u.onerror = done;
+      speechSynthesis.speak(u);
+    }
+  }, 350);
+  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); } }, 9000);   // Sicherheitsnetz
 }
 
 async function quickTranslate(item) {
