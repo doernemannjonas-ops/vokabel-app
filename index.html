@@ -1079,6 +1079,8 @@ $("bookSel").onchange = () => loadBook($("bookSel").value);
 $("bookPage").addEventListener("input", () => {
   if (!book) return;
   const all = LS.get("buchSeiten", {}); all[book.title] = $("bookPage").value.trim(); LS.set("buchSeiten", all);
+  const zeit = LS.get("buchSeitenZeit", {}); zeit[book.title] = Date.now(); LS.set("buchSeitenZeit", zeit);
+  clearTimeout(pageSyncTimer); pageSyncTimer = setTimeout(() => syncPages().catch(() => {}), 2500);
   bookShowCut();
 });
 $("bookFile").onchange = async () => {
@@ -1090,6 +1092,7 @@ $("bookFile").onchange = async () => {
     const old = await idb.get(b.title);
     if (old && old.pn) b.pn = old.pn;                // vorhandene Seitenzahlen behalten
     await idb.put(b.title, b); await loadBook(b.title);
+    uploadBook(b);
   } catch (e) { $("bookInfo").textContent = "E-Book konnte nicht gelesen werden: " + e.message; }
   $("bookFile").value = "";
 };
@@ -1098,9 +1101,65 @@ $("pageJsonBtn").onclick = async () => {
   const pn = parsePageNumbers($("pageJson").value);
   if (!pn) { $("bookInfo").textContent = "In dem eingefügten Text wurden keine Seitenzahlen gefunden. Bitte die ganze Datei kopieren (im Browser: Strg+A / „Alles auswählen“)."; return; }
   book.pn = pn; await idb.put(book.title, book); $("pageJson").value = "";
+  uploadBook(book);
   bookShowCut();
 };
-loadBook(LS.get("buchAktiv", "")).catch(() => {});
+// ---- Abgleich über das private GitHub-Repo (buecher/): Buch einmal hochladen, auf jedem Gerät verfügbar
+let pageSyncTimer = null;
+const bookFileName = title => "buecher/" + slug(title).slice(0, 60) + ".json";
+async function ghPutFile(path, content, message) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const g = await gh(path); const sha = g.ok ? (await g.json()).sha : undefined;
+    const r = await gh(path, { method: "PUT", body: JSON.stringify({ message, content: b64(content), ...(sha ? { sha } : {}) }) });
+    if (r.ok) return (await r.json()).content.sha;
+    if (r.status !== 409 && r.status !== 422) throw new Error("GitHub HTTP " + r.status);
+  }
+  throw new Error("GitHub: Konflikt beim Speichern");
+}
+async function uploadBook(b) {
+  const c = cfg(); if (!c.repo || !c.token) return;
+  const info = $("bookInfo"), before = info.textContent;
+  info.textContent = before + " ⏳ wird für deine anderen Geräte gespeichert …";
+  try {
+    const sha = await ghPutFile(bookFileName(b.title), JSON.stringify(b), "Buch: " + b.title);
+    const shas = LS.get("buchSha", {}); shas[bookFileName(b.title)] = sha; LS.set("buchSha", shas);
+    bookShowCut(); info.textContent += " ☁︎ Auch auf deinen anderen Geräten verfügbar.";
+    syncPages().catch(() => {});
+  } catch (e) { bookShowCut(); info.textContent += " ⚠ Nicht synchronisiert: " + e.message; }
+}
+async function syncPages() {
+  const c = cfg(); if (!c.repo || !c.token) return;
+  const path = "buecher/seiten.json";
+  const r = await rbRaw(path);
+  const remote = r.ok ? await r.json() : {};
+  const local = LS.get("buchSeiten", {}), zeit = LS.get("buchSeitenZeit", {});
+  let changedLocal = false, changedRemote = false;
+  for (const t of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+    const rt = remote[t] ? remote[t].t || 0 : -1, lt = local[t] !== undefined ? zeit[t] || 0 : -1;
+    if (rt > lt) { local[t] = remote[t].seite; zeit[t] = rt; changedLocal = true; }
+    else if (lt > rt) { remote[t] = { seite: local[t], t: lt }; changedRemote = true; }
+  }
+  if (changedLocal) {
+    LS.set("buchSeiten", local); LS.set("buchSeitenZeit", zeit);
+    if (book && document.activeElement !== $("bookPage")) { $("bookPage").value = local[book.title] || ""; bookShowCut(); }
+  }
+  if (changedRemote) await ghPutFile(path, JSON.stringify(remote, null, 1), "Lesestand");
+}
+async function syncBooks() {
+  const c = cfg(); if (!c.repo || !c.token) return;
+  const r = await gh("buecher"); if (!r.ok) return;
+  const shas = LS.get("buchSha", {});
+  for (const f of await r.json()) {
+    if (!f.name.endsWith(".json") || f.name === "seiten.json" || shas[f.path] === f.sha) continue;
+    const d = await rbRaw(f.path); if (!d.ok) continue;
+    const b = await d.json(); if (!b.title || !b.text) continue;
+    await idb.put(b.title, b); shas[f.path] = f.sha; LS.set("buchSha", shas);
+    if (!book || book.title === b.title || !LS.get("buchAktiv", "")) await loadBook(b.title);
+    else await loadBook(book.title);               // Auswahlliste aktualisieren
+  }
+  await syncPages();
+}
+loadBook(LS.get("buchAktiv", "")).catch(() => {}).then(() => syncBooks().catch(() => {}));
 
 // ------------------------------------------------------------ Buchgespräch
 const talk = { busy: false, session: 0, history: [], context: "", words: [] };
@@ -1123,6 +1182,7 @@ TEXT OF THE MOST RECENTLY READ PART (ends exactly where the reader stopped):
 async function talkStart() {
   const session = ++talk.session;
   Object.assign(talk, { busy: true, history: [] });
+  try { await syncPages(); } catch {}
   if (!book || !$("bookPage").value.trim()) {
     $("bookSetup").open = true;
     sayText(book ? "Trag erst ein, bis zu welcher Seite du gelesen hast." : "Lade erst unter Buch einrichten ein E-Book hoch.");
