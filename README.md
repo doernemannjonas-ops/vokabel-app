@@ -11,6 +11,8 @@ Gemini-Schlüssel werden nur im Browser des jeweiligen Geräts gespeichert.
 - **Buch** – EPUB hochladen (synchronisiert über das Vokabel-Repo), Lesestand, Originalseite und Seitentext,
   Buchgespräch (rundenweise) und **Live-Gespräch** (Gemini Live API, Echtzeit-Audio) mit Rückmeldung zum Englisch.
 - **Üben** – Sprech-Training mit den eigenen Wörtern, Wochenrückblick, Anweisung für einen NotebookLM-Podcast.
+  Umschalter **Englisch | Ελληνικά**: auf Griechisch üben Training, Live-Gespräch (Thema wählbar) und Podcast mit den
+  in Anki gelernten griechischen Wörtern (`griechisch.json`, vom Anki-Abgleich nur lesend erzeugt).
 - **Wörter** – alle nachgeschlagenen Wörter, durchsuchbar, mit Aussprache.
 
 ## Technik
