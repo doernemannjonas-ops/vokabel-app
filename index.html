@@ -1329,8 +1329,10 @@ const VAD = { minSpeechMs: 350, maxMs: 30000, preRollMs: 500, minLevel: 0.012 };
 let ga = null, seg = null, preRoll = [], noiseFloor = 0.008, processing = 0;
 
 async function startGeminiAudio() {
+  // Echo-Unterdrückung aus: Sie schaltet Android in den Telefonat-Modus (Ton dann über den Handylautsprecher statt Kopfhörer).
+  // Nicht nötig, weil das Mikrofon ohnehin nicht ausgewertet wird, solange die App spricht.
   const stream = await navigator.mediaDevices.getUserMedia({ audio: {
-    echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   await ctx.resume();
   const src = ctx.createMediaStreamSource(stream);
@@ -2341,7 +2343,7 @@ You are a warm, curious conversation partner in a two-person book club with a Ge
 async function liveConnect(ui, system, kick) {
   const c = cfg();
   if (live.on) liveEnd();
-  Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0 });
+  Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0, userBuf: [], userSpeech: false, pend: [] });
   $(ui.btn).classList.add("on"); $(ui.btn).textContent = "Gespräch beenden";
   $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
   liveBubble("sys", "Verbinde …");
@@ -2363,9 +2365,10 @@ async function liveConnect(ui, system, kick) {
       }
       const sc = msg.serverContent;
       if (!sc) return;
+      if ((sc.modelTurn || sc.outputTranscription) && !live.kiTurn) liveUserTurnDone();    // dein Beitrag ist fertig
       if (sc.modelTurn || sc.outputTranscription) { live.kiTurn = true; live.kiLast = Date.now(); }   // KI ist dran: Mikrofon bleibt stumm, bis sie fertig ist
       for (const part of (sc.modelTurn && sc.modelTurn.parts) || []) if (part.inlineData && part.inlineData.data) livePlay(part.inlineData.data);
-      if (sc.inputTranscription && sc.inputTranscription.text) {
+      if (sc.inputTranscription && sc.inputTranscription.text && live.ui.lang !== "el") {   // Griechisch: eigene Mitschrift
         live.du += sc.inputTranscription.text;
         if (!live.duEl) live.duEl = liveBubble("ich", ""); live.duEl.textContent = live.du.trim();
         if (live.ki) liveFlushKi();
@@ -2392,11 +2395,40 @@ async function liveConnect(ui, system, kick) {
     ws.onerror = () => {};
   } catch (e) { liveBubble("sys", "Live-Gespräch geht gerade nicht: " + e.message); liveEnd(); }
 }
+// Gemini Live rät bei Griechisch oft die falsche Sprache für die Mitschrift (z. B. Portugiesisch).
+// Darum schreibt die App deinen Beitrag selbst mit: Audio sammeln, am Ende als WAV an Gemini mit dem Hinweis „Neugriechisch“.
+function pcmWav(chunks, rate) {
+  let n = 0; for (const c of chunks) n += c.length;
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf), str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44; for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) v.setInt16(o, c[i], true);
+  return b64FromBytes(new Uint8Array(buf));
+}
+function liveUserTurnDone() {
+  if (live.ui.lang !== "el") return;
+  const buf = live.userBuf, spoke = live.userSpeech; live.userBuf = []; live.userSpeech = false;
+  if (!spoke) return;
+  let a = buf.findIndex(f => f.loud), b = buf.length - 1; while (b > a && !buf[b].loud) b--;
+  const chunks = buf.slice(Math.max(0, a - 4), b + 6).map(f => f.pcm);
+  const lastKi = [...live.log].reverse().find(h => h.wer === "partner");
+  const entry = { wer: "reader", text: "" }; live.log.push(entry);
+  const bubble = liveBubble("ich", "…");
+  const prompt = `Transcribe this short audio exactly as spoken. The speaker is a German beginner speaking Modern Greek (sometimes German or a mix).
+Write Greek words in Greek letters with accents, German words in German. Keep the learner's mistakes; do not correct or complete anything.${lastKi ? `
+They are answering this question from their conversation partner: "${lastKi.text}"` : ""}
+If there is no understandable speech, return an empty text.`;
+  live.pend.push(geminiJson({ contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: pcmWav(chunks, 16000) } }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 300, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" } }, required: ["text"] } } }, 20000)
+    .then(r => { entry.text = (r.text || "").trim(); bubble.textContent = entry.text || "(nicht verstanden)"; })
+    .catch(() => { bubble.textContent = "(Mitschrift nicht möglich)"; }));
+}
 function liveFlushDu() { if (live.du.trim()) live.log.push({ wer: "reader", text: live.du.trim() }); live.du = ""; live.duEl = null; }
 function liveFlushKi() { if (live.ki.trim()) live.log.push({ wer: "partner", text: live.ki.trim() }); live.ki = ""; live.kiEl = null; }
 
 async function liveMic() {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
   const src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
   const ratio = ctx.sampleRate / 16000;
@@ -2407,6 +2439,12 @@ async function liveMic() {
     // Auch in kurzen Lücken zwischen den Audio-Stücken stumm bleiben (sonst hält Gemini Geräusche für eine Unterbrechung).
     const quiet = (live.kiTurn && Date.now() - live.kiLast < 5000) || (live.play && live.play.currentTime < live.playEnd + 0.4);
     if (!quiet) for (let i = 0; i < n; i++) { const v = inp[Math.floor(i * ratio)]; out[i] = Math.max(-1, Math.min(1, v)) * 32767; }
+    if (!quiet && live.ui.lang === "el") {         // eigene Mitschrift (siehe liveUserTurnDone)
+      let e = 0; for (let i = 0; i < n; i++) e += out[i] * out[i];
+      const loud = Math.sqrt(e / Math.max(1, n)) > 700;
+      live.userBuf.push({ pcm: out, loud }); if (loud) live.userSpeech = true;
+      if (live.userBuf.length > 400) live.userBuf.shift();      // höchstens ~35 s
+    }
     liveSend({ realtimeInput: { audio: { data: b64FromBytes(new Uint8Array(out.buffer)), mimeType: "audio/pcm;rate=16000" } } });
   };
   src.connect(node); node.connect(ctx.destination);
@@ -2439,8 +2477,13 @@ function liveEnd() {
   liveStopMic(); liveStopPlayback();
   if (live.play) { live.play.close().catch(() => {}); live.play = null; }
   $(live.ui.btn).classList.remove("on"); $(live.ui.btn).textContent = live.ui.off;
+  if (wasOn) liveUserTurnDone();
   liveFlushDu(); liveFlushKi();
-  if (wasOn && live.log.some(h => h.wer === "reader")) liveFeedback(live.log.slice(), live.ui);
+  const log = live.log, ui = live.ui;
+  if (wasOn) Promise.allSettled(live.pend || []).then(() => {     // erst alle Mitschriften abwarten
+    const clean = log.filter(h => h.text);
+    if (clean.some(h => h.wer === "reader")) liveFeedback(clean, ui);
+  });
 }
 // Nach dem Gespräch: kurze, persönliche Rückmeldung zum gesprochenen Englisch
 async function liveFeedback(log, ui = LIVE_UI.en) {
