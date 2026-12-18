@@ -153,6 +153,10 @@
         <button class="secondary" id="pageJsonBtn" type="button" style="margin-top:6px">Seitenzahlen übernehmen</button>
       </div>
       <div class="field">
+        <label for="iaUrl">Seitenbilder (optional): Adresse des Buches bei archive.org</label>
+        <input id="iaUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://archive.org/details/…">
+      </div>
+      <div class="field">
         <label for="bookPage">Ich habe gelesen bis Seite</label>
         <input id="bookPage" inputmode="numeric" autocomplete="off" placeholder="z. B. 84">
       </div>
@@ -162,6 +166,10 @@
         <div class="row" id="pageAdjust" style="margin-top:6px" hidden>
           <button class="secondary" id="pageEarlier" type="button">◀ Text zu weit</button>
           <button class="secondary" id="pageLater" type="button">Text zu früh ▶</button>
+        </div>
+        <div id="pageImgBox" hidden style="margin-top:6px">
+          <a id="pageImgLink" target="_blank" rel="noopener"><img id="pageImg" alt="Buchseite" style="width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;min-height:120px"></a>
+          <div class="small" id="pageImgNote"></div>
         </div>
         <div id="pageViewText" style="max-height:45vh;overflow:auto;white-space:pre-wrap;font-size:15px;line-height:1.5;padding:10px 12px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg)"></div>
       </div>
@@ -1079,6 +1087,7 @@ async function loadBook(title) {
   $("bookSel").replaceChildren(...[["", keys.length ? "– Buch wählen –" : "– noch kein Buch –"], ...keys.map(k => [k, k])].map(([v, t]) => {
     const o = document.createElement("option"); o.value = v; o.textContent = t; o.selected = book && v === book.title; return o; }));
   $("bookPage").value = book ? (LS.get("buchSeiten", {})[book.title] || "") : "";
+  $("iaUrl").value = book && book.ia ? "https://archive.org/details/" + book.ia : "";
   bookShowCut();
 }
 // Text einer Seite: vom Ende der Vorseite bis zum Ende dieser Seite
@@ -1090,11 +1099,65 @@ function bookPageText(b, page) {
   if (!start || start >= end.off || end.off - start > 6000) start = Math.max(0, end.off - 2500);
   return { text: b.text.slice(start, end.off).trim(), how: end.how };
 }
+// ---- Originalseite als Bild (Internet Archive, IIIF): Scan-Nummer aus page_numbers.json → Bild-Adresse aus dem Manifest
+const iaManifests = {};
+function iaId(url) {
+  const m = (url || "").trim().match(/archive\.org\/(?:details|download|embed)\/([^/?#\s]+)/) || (url || "").trim().match(/^([A-Za-z0-9._-]+)$/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+async function iaLeaves(id) {
+  if (!iaManifests[id]) iaManifests[id] = (async () => {
+    const r = await fetch(`https://iiif.archive.org/iiif/3/${encodeURIComponent(id)}/manifest.json`);
+    if (!r.ok) throw new Error("Archiv antwortet mit HTTP " + r.status);
+    const map = {};
+    for (const c of (await r.json()).items || []) {
+      const body = c.items && c.items[0] && c.items[0].items && c.items[0].items[0] && c.items[0].items[0].body;
+      const svc = body && ((body.service && body.service[0] && (body.service[0].id || body.service[0]["@id"])) || body.id);
+      const m = svc && decodeURIComponent(svc).match(/_(\d{4,})\.(jp2|jpg|tif)/i);
+      if (m) map[+m[1]] = svc.replace(/\/full\/.*$/, "");
+    }
+    if (!Object.keys(map).length) throw new Error("keine Seitenbilder gefunden");
+    return map;
+  })().catch(e => { delete iaManifests[id]; throw e; });
+  return iaManifests[id];
+}
+let pageImgToken = 0;
+async function showPageImage(page) {
+  const box = $("pageImgBox"), note = $("pageImgNote"), id = book && book.ia;
+  const leaves = id && book.pn ? book.pn.pages.filter(x => x.page === page).map(x => x.leaf) : [];
+  box.hidden = !id;
+  if (!id) return;
+  const token = ++pageImgToken;
+  if (!book.pn) { $("pageImg").hidden = true; note.textContent = "Für Seitenbilder bitte auch die Seitenzahlen einfügen."; return; }
+  if (!leaves.length) { $("pageImg").hidden = true; note.textContent = `Seite ${page} steht nicht in den Seitenzahlen.`; return; }
+  note.textContent = "Lade Seitenbild …";
+  try {
+    const map = await iaLeaves(id);
+    if (token !== pageImgToken) return;
+    const svc = map[Math.max(...leaves)];
+    if (!svc) throw new Error("Scan nicht gefunden");
+    const img = $("pageImg");
+    img.hidden = false;
+    img.onload = () => { if (token === pageImgToken) note.textContent = "Originalseite – antippen für volle Größe."; };
+    img.onerror = () => { if (token === pageImgToken) { img.hidden = true; note.textContent = "Seitenbild nicht verfügbar – ist das Buch bei archive.org frei zugänglich (ohne Ausleihe)?"; } };
+    img.src = svc + "/full/900,/0/default.jpg";
+    $("pageImgLink").href = svc + "/full/max/0/default.jpg";
+  } catch (e) { if (token === pageImgToken) { $("pageImg").hidden = true; note.textContent = "Seitenbild nicht verfügbar: " + e.message; } }
+}
+$("iaUrl").addEventListener("change", async () => {
+  if (!book) return;
+  const raw = $("iaUrl").value.trim(), id = iaId(raw);
+  if (raw && !id) { $("pageImgNote").textContent = ""; $("bookInfo").textContent = "Das ist keine archive.org-Adresse (z. B. https://archive.org/details/…)."; return; }
+  book.ia = id; $("iaUrl").value = id ? "https://archive.org/details/" + id : "";
+  await idb.put(book.title, book); bookShowCut(); uploadBook(book);
+});
+
 function bookShowPage() {
   const page = $("bookPage").value.trim(), view = $("pageView");
   const pt = book && page ? bookPageText(book, page) : null;
   view.hidden = !pt;
-  if (!pt) return;
+  if (!pt) { $("pageImgBox").hidden = true; return; }
+  showPageImage(page);
   const exact = pt.how.startsWith("genau");
   $("pageViewHead").textContent = `Seite ${page}` + (exact ? "" : " (ungefähr) – passt der Text nicht zu deinem Buch, mit den Knöpfen verschieben:");
   $("pageAdjust").hidden = exact || !book.pn;
@@ -1141,6 +1204,7 @@ $("bookFile").onchange = async () => {
     if (b.text.trim().length < 1000) throw new Error("kaum Text gefunden");
     const old = await idb.get(b.title);
     if (old && old.pn) b.pn = old.pn;                // vorhandene Seitenzahlen behalten
+    if (old && old.ia) b.ia = old.ia;
     await idb.put(b.title, b); await loadBook(b.title);
     uploadBook(b);
   } catch (e) { $("bookInfo").textContent = "E-Book konnte nicht gelesen werden: " + e.message; }
