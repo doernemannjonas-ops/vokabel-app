@@ -73,6 +73,13 @@
   .answer .ah { font-size:13px; color:var(--muted); margin-top:4px; }
   .check { display:flex; align-items:center; gap:10px; font-size:15px; color:var(--text); }
   .check input { width:auto; transform:scale(1.3); }
+  .rb h3 { margin:12px 0 4px; font-size:17px; }
+  .rb .rbtext { line-height:1.55; font-size:16px; }
+  .rb .rbtext b { color:var(--accent); }
+  .rb .rbstats { font-size:14px; color:var(--muted); margin-top:10px; }
+  .rb ul.rbw li { display:block; padding:3px 0; border:0; font-size:15px; }
+  .rb audio { width:100%; margin-top:8px; }
+  .badge { background:var(--accent); color:var(--accent-text); border-radius:8px; padding:1px 7px; font-size:12px; margin-left:6px; }
 </style>
 </head>
 <body>
@@ -99,8 +106,9 @@
       <input id="wort" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="loiter">
     </div>
     <div class="field">
-      <label for="quelle">Buch</label>
-      <input id="quelle" placeholder="Titel (wird gemerkt)">
+      <label for="quelle">Buch <span class="small">(bleibt gespeichert – antippen für frühere Bücher)</span></label>
+      <input id="quelle" list="buecher" autocomplete="off" placeholder="Titel des Buches">
+      <datalist id="buecher"></datalist>
     </div>
     <div class="row" style="margin-bottom:10px">
       <button class="secondary mic" id="micBtn" type="button">🎤 Sprechen</button>
@@ -116,7 +124,12 @@
       <button class="wrong" id="answerDelete" type="button" hidden>✕ Falsch erkannt – löschen</button>
     </div>
     <p class="mic-state" id="micState" hidden></p>
-    <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
+    <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt. Danach „more“ sagen für eine kurze Erklärung.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
+  </div>
+
+  <div class="card rb" id="rbCard">
+    <button class="secondary" id="rbBtn" type="button" style="width:100%">📅 Wochenrückblick<span class="badge" id="rbBadge" hidden>neu</span></button>
+    <div id="rbBody" hidden></div>
   </div>
 
   <div class="card">
@@ -232,6 +245,7 @@ function addEntry(satz, wort, quick) {
   const iso = localIso();
   const id = iso.replace(/[-:]/g, "").replace("T", "-") + "-" + slug(wort || "diktat") + "-" + Math.random().toString(36).slice(2, 5);
   const entry = { id, wort, satz, quelle: $("quelle").value.trim(), erstellt: iso, app: "web" };
+  if (entry.quelle) rememberBook();
   const item = { entry, status: "wait" };
   if (quick) item.quick = quick;
   items.unshift(item); saveItems(); render();
@@ -323,8 +337,19 @@ function saveCurrent() {
   }
 }
 $("saveBtn").onclick = saveCurrent;
+// Buch: das zuletzt gelesene bleibt eingetragen, frühere stehen zur Auswahl
+function rememberBook() {
+  const b = $("quelle").value.trim();
+  LS.set("quelle", b);
+  if (b) LS.set("buecher", [b, ...LS.get("buecher", []).filter(x => x !== b)].slice(0, 12));
+  renderBooks();
+}
+function renderBooks() {
+  $("buecher").replaceChildren(...LS.get("buecher", []).map(b => { const o = document.createElement("option"); o.value = b; return o; }));
+}
 $("quelle").value = LS.get("quelle", "");
-$("quelle").addEventListener("change", () => LS.set("quelle", $("quelle").value.trim()));
+$("quelle").addEventListener("change", rememberBook);
+renderBooks();
 
 // ------------------------------------------------------------ Spracherkennung
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -396,8 +421,15 @@ function armSilence() {
   clearTimeout(silenceTimer);
   silenceTimer = setTimeout(onSilence, cfg().pause * 1000);
 }
+const MORE_RE = /^\s*(more|mehr|explain|erklär\w*|tell me more)[\s.!?]*$/i;
 function onSilence() {
   silenceTimer = null;
+  const said = mode === "read" ? readBuffer : $("satz").value;
+  if (MORE_RE.test(said)) {                      // „mehr“: Erklärung zum letzten Wort
+    readBuffer = ""; $("satz").value = "";
+    if (mode === "single") stopListening(true);
+    sayMore(); return;
+  }
   if (mode === "read") {
     if (readBuffer && addEntry(readBuffer, "")) setStatus("Gespeichert ✓ – weiterlesen", "ok");
     readBuffer = ""; $("satz").value = "";
@@ -420,6 +452,7 @@ function onFinal(t) {
 let engine = "browser";
 function startListening(m) {
   const c = cfg();
+  loadKnown();
   engine = (c.engine === "gemini" && c.gemini && HAS_MIC) ? "gemini" : "browser";
   if (engine === "browser" && !SR) { micState("Spracherkennung braucht den Gemini-Schlüssel (⚙︎) oder Google Chrome.", "err"); return; }
   stopListening();
@@ -519,10 +552,10 @@ async function geminiQuick(satz, wort) {
   const prompt = `A German reader of an English book dictated a sentence and the unknown word (by voice, may contain recognition errors).
 Sentence: ${satz || "-"}
 Word: ${wort || "(not given separately - it is the word(s) said after the trigger word 'word' at the end, or after the German 'Vokabel' (speech recognition may write 'vocabul', 'vocable', 'focal'); never treat the trigger word itself as the word)"}
-Return JSON: "wort" = the English word or phrase in base form; "uebersetzung" = the German translation that fits THIS sentence, 1-3 words, no explanation.`;
+Return JSON: "wort" = the English word or phrase in base form; "uebersetzung" = the German translation that fits THIS sentence, 1-3 words, no explanation; "mehr" = a very short simple English explanation of the meaning in this sentence plus one synonym (max 20 words), e.g. "To wait around somewhere without a clear purpose. Similar: hang around."`;
   const body = { contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: { temperature: 0, maxOutputTokens: 200, responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties: { wort: { type: "STRING" }, uebersetzung: { type: "STRING" } }, required: ["wort", "uebersetzung"] } } };
+      responseSchema: { type: "OBJECT", properties: { wort: { type: "STRING" }, uebersetzung: { type: "STRING" }, mehr: { type: "STRING" } }, required: ["wort", "uebersetzung", "mehr"] } } };
   return geminiJson(body, 10000);
 }
 
@@ -589,7 +622,8 @@ function speakParts(parts) {
       speechSynthesis.speak(u);
     }
   }, 350);
-  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); } }, 9000);   // Sicherheitsnetz
+  const chars = parts.reduce((n, p) => n + p[0].length, 0);
+  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); } }, 6000 + chars * 90);   // Sicherheitsnetz
 }
 
 async function quickTranslate(item) {
@@ -598,26 +632,66 @@ async function quickTranslate(item) {
   showAnswer(item.entry.wort || "…", "", "übersetze …", item.entry.id);
   try {
     const q = await geminiQuick(item.entry.satz, item.entry.wort);
-    item.quick = { wort: q.wort, uebersetzung: q.uebersetzung };
+    item.quick = { wort: q.wort, uebersetzung: q.uebersetzung, mehr: q.mehr || "" };
     saveItems(); render();
     if (item.del) return;        // inzwischen gelöscht
-    showAnswer(q.wort, q.uebersetzung, "", item.entry.id);
-    try { say(q.wort, q.uebersetzung); } catch { speaking = false; resumeRec(); }
+    announce(item);
   } catch (e) {
     showAnswer(item.entry.wort || "", "", "Keine Sofort-Übersetzung: " + e.message + " – die Karte kommt trotzdem.", item.entry.id);
   }
 }
 function announce(item) {
   const q = item.quick;
-  showAnswer(q.wort, q.uebersetzung, "", item.entry.id);
-  if (cfg().speak) { try { say(q.wort, q.uebersetzung); } catch { speaking = false; } }
+  const known = knownSince(q.wort, item.entry.id);
+  showAnswer(q.wort, q.uebersetzung, known ? "↻ " + known : "", item.entry.id);
+  if (cfg().speak) {
+    try { speakParts([[q.wort, cfg().lang], [q.uebersetzung, "de-DE"], [known, "de-DE"]]); }
+    catch { speaking = false; resumeRec(); }
+  }
+}
+
+// „mehr“ gesagt: kurze englische Erklärung + Synonym zum zuletzt gespeicherten Wort
+function sayMore() {
+  const it = items.find(i => !i.del && i.quick && i.quick.wort);
+  const text = it && it.quick.mehr;
+  if (!text) { sayText("Dazu habe ich keine Erklärung."); return; }
+  showAnswer(it.quick.wort, it.quick.uebersetzung, text, it.entry.id);
+  try { speakParts([[text, cfg().lang]]); } catch { speaking = false; resumeRec(); }
+}
+
+// ------------------------------------------------------------ Schon bekannt? (woerter.json aus der Cloud)
+let knownWords = LS.get("woerter", {}), knownLoadedAt = 0;
+async function loadKnown() {
+  const c = cfg();
+  if (!c.repo || !c.token || Date.now() - knownLoadedAt < 10 * 60 * 1000) return;
+  knownLoadedAt = Date.now();
+  try {
+    const r = await fetch(`https://api.github.com/repos/${c.repo}/contents/woerter.json`, {
+      headers: { Authorization: `Bearer ${c.token}`, Accept: "application/vnd.github.raw+json" } });
+    if (r.ok) { knownWords = await r.json(); LS.set("woerter", knownWords); }
+  } catch {}
+}
+function sinceText(dateStr) {
+  const days = Math.floor((Date.now() - new Date(dateStr + "T00:00:00")) / 86400000);
+  if (days <= 0) return "seit heute";
+  if (days === 1) return "seit gestern";
+  if (days < 14) return `seit ${days} Tagen`;
+  if (days < 60) return `seit ${Math.round(days / 7)} Wochen`;
+  return `seit ${Math.round(days / 30)} Monaten`;
+}
+function knownSince(wort, ownId) {
+  const w = (wort || "").trim().toLowerCase(); if (!w) return "";
+  const k = knownWords[w];
+  if (k && k.seit) return "Schon in Anki " + sinceText(k.seit) + ".";
+  const earlier = items.find(i => i.entry.id !== ownId && !i.del && i.quick && (i.quick.wort || "").toLowerCase() === w);
+  return earlier ? "Hast du " + sinceText(earlier.entry.erstellt.slice(0, 10)) + " schon nachgeschlagen." : "";
 }
 if ("speechSynthesis" in window) speechSynthesis.getVoices();   // Stimmen vorladen
 
 // ------------------------------------------------------------ Gemini hört zu (Audio statt Browser-Erkennung)
 // Pegelbasierte Erkennung: Sprache beginnt, wenn es lauter als das Grundrauschen wird; nach der
 // eingestellten Pause geht der Abschnitt als WAV an Gemini, das Satz, Wort und Übersetzung liefert.
-const VAD = { minSpeechMs: 700, maxMs: 30000, preRollMs: 500, minLevel: 0.012 };
+const VAD = { minSpeechMs: 350, maxMs: 30000, preRollMs: 500, minLevel: 0.012 };
 let ga = null, seg = null, preRoll = [], noiseFloor = 0.008, processing = 0;
 
 async function startGeminiAudio() {
@@ -712,20 +786,23 @@ async function geminiAudio(wavB64) {
 (or part of one), then say the trigger word "word" (sometimes the German "Vokabel") and then the English
 word or phrase they do not know. Use the sentence as context to understand rare words correctly.
 Return JSON:
-- status: "ok" if you can identify the unknown word; "kein_signalwort" if the audio does not follow this
+- status: "ok" if you can identify the unknown word; "mehr" if the speaker ONLY says "more", "mehr",
+  "explain" or similar (they want an explanation of the previous word); "kein_signalwort" if the audio does not follow this
   pattern (silence, noise, unrelated talk, no trigger word); "unklar" if the pattern is there but the
   unknown word cannot be understood.
 - satz: the English sentence as it most likely appears in the book (fix slips, add punctuation), WITHOUT
   the trigger word and the repeated word. Empty if no sentence was read.
 - wort: the unknown word or phrase in base form (loitered -> loiter, phrasal verbs as a whole). Never the
   trigger word itself.
-- uebersetzung: the German translation that fits this sentence, 1-3 words.`;
+- uebersetzung: the German translation that fits this sentence, 1-3 words.
+- mehr: a very short simple English explanation of the meaning in this sentence plus one synonym
+  (max 20 words), e.g. "To wait around somewhere without a clear purpose. Similar: hang around."`;
   const body = { contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: wavB64 } }] }],
     generationConfig: { temperature: 0, maxOutputTokens: 400, responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: {
-        status: { type: "STRING", enum: ["ok", "kein_signalwort", "unklar"] },
-        satz: { type: "STRING" }, wort: { type: "STRING" }, uebersetzung: { type: "STRING" } },
-        required: ["status", "satz", "wort", "uebersetzung"] } } };
+        status: { type: "STRING", enum: ["ok", "mehr", "kein_signalwort", "unklar"] },
+        satz: { type: "STRING" }, wort: { type: "STRING" }, uebersetzung: { type: "STRING" }, mehr: { type: "STRING" } },
+        required: ["status", "satz", "wort", "uebersetzung", "mehr"] } } };
   return geminiJson(body, 25000);
 }
 
@@ -734,8 +811,10 @@ async function processAudio(wavB64, m) {
   micState("⏳ verarbeite …", "live");
   try {
     const r = await geminiAudio(wavB64);
-    if (r.status === "ok" && r.wort) {
-      addEntry(r.satz || "", r.wort, { wort: r.wort, uebersetzung: r.uebersetzung });
+    if (r.status === "mehr") {
+      sayMore();
+    } else if (r.status === "ok" && r.wort) {
+      addEntry(r.satz || "", r.wort, { wort: r.wort, uebersetzung: r.uebersetzung, mehr: r.mehr || "" });
       setStatus(`Gespeichert: ${r.wort}` + (m === "read" ? " – weiterlesen" : ""), "ok");
     } else if (r.status === "unklar" || m === "single") {
       showAnswer("", "", "Nicht verstanden – bitte wiederholen: Satz, dann „word“ und das Wort.");
@@ -775,8 +854,65 @@ $("dimOverlay").addEventListener("pointerdown", ev => {
   clearTimeout(dimHintTimer); dimHintTimer = setTimeout(() => $("dimHint").classList.remove("show"), 2500);
 });
 
+// ------------------------------------------------------------ Wochenrückblick (rueckblick/*.json aus der Cloud)
+let rbLatest = null, rbAudioUrl = null;
+async function rbList() {
+  const r = await gh("rueckblick");
+  if (r.status === 404) return [];
+  if (!r.ok) throw new Error("GitHub HTTP " + r.status);
+  return (await r.json()).filter(f => f.name.endsWith(".json")).map(f => f.name).sort();
+}
+async function rbCheck() {
+  const c = cfg(); if (!c.repo || !c.token) return;
+  try {
+    const names = await rbList();
+    rbLatest = names.length ? names[names.length - 1] : null;
+    $("rbBadge").hidden = !rbLatest || LS.get("rbGesehen", "") === rbLatest;
+  } catch {}
+}
+async function rbRaw(path) {
+  const c = cfg();
+  return fetch(`https://api.github.com/repos/${c.repo}/contents/${path}`, {
+    headers: { Authorization: `Bearer ${c.token}`, Accept: "application/vnd.github.raw+json" } });
+}
+function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+$("rbBtn").onclick = async () => {
+  const body = $("rbBody");
+  if (!body.hidden) { body.hidden = true; return; }
+  body.hidden = false; body.replaceChildren(el("p", "Lade …", "small"));
+  try {
+    const names = await rbList(); rbLatest = names[names.length - 1];
+    if (!rbLatest) { body.replaceChildren(el("p", "Noch kein Rückblick – der erste kommt am Sonntag.", "small")); return; }
+    const r = await rbRaw("rueckblick/" + rbLatest);
+    if (!r.ok) throw new Error("GitHub HTTP " + r.status);
+    const d = await r.json();
+    LS.set("rbGesehen", rbLatest); $("rbBadge").hidden = true;
+    const out = [el("div", `Woche ${d.woche.split("-W")[1]}: ${d.neu.length} ${d.neu.length === 1 ? "neues Wort" : "neue Wörter"} · ${d.wiederholungen} Wiederholungen · ${d.nochmal}× „Nochmal“ · ${d.gesamt} Wörter insgesamt`, "rbstats")];
+    if (d.titel) {
+      out.push(el("h3", d.titel));
+      const t = el("div", "", "rbtext");
+      d.text.split(/(\*\*[^*]+\*\*)/).forEach(part => t.append(/^\*\*/.test(part) ? el("b", part.slice(2, -2)) : document.createTextNode(part)));
+      out.push(t);
+      if (d.audio) {
+        const a = document.createElement("audio"); a.controls = true; a.preload = "none";
+        out.push(a);
+        rbRaw("rueckblick/" + d.audio).then(r => r.ok ? r.blob() : null).then(b => {
+          if (!b) return;
+          if (rbAudioUrl) URL.revokeObjectURL(rbAudioUrl);
+          rbAudioUrl = URL.createObjectURL(new Blob([b], { type: "audio/mpeg" })); a.src = rbAudioUrl;
+        }).catch(() => {});
+      }
+    }
+    const list = (title, arr) => { if (!arr.length) return; out.push(el("h3", title));
+      const ul = el("ul", "", "rbw"); arr.forEach(w => ul.append(el("li", `${w.wort} – ${w.ue}`))); out.push(ul); };
+    list("Am schwierigsten", d.schwer);
+    list("Neu diese Woche", d.neu);
+    body.replaceChildren(...out);
+  } catch (e) { body.replaceChildren(el("p", "Rückblick konnte nicht geladen werden: " + e.message, "small")); }
+};
+
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-render(); flush();
+render(); flush(); loadKnown(); rbCheck();
 </script>
 </body>
 </html>
