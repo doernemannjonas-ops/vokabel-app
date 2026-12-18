@@ -2341,7 +2341,7 @@ You are a warm, curious conversation partner in a two-person book club with a Ge
 async function liveConnect(ui, system, kick) {
   const c = cfg();
   if (live.on) liveEnd();
-  Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui });
+  Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0 });
   $(ui.btn).classList.add("on"); $(ui.btn).textContent = "Gespräch beenden";
   $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
   liveBubble("sys", "Verbinde …");
@@ -2363,6 +2363,7 @@ async function liveConnect(ui, system, kick) {
       }
       const sc = msg.serverContent;
       if (!sc) return;
+      if (sc.modelTurn || sc.outputTranscription) { live.kiTurn = true; live.kiLast = Date.now(); }   // KI ist dran: Mikrofon bleibt stumm, bis sie fertig ist
       for (const part of (sc.modelTurn && sc.modelTurn.parts) || []) if (part.inlineData && part.inlineData.data) livePlay(part.inlineData.data);
       if (sc.inputTranscription && sc.inputTranscription.text) {
         live.du += sc.inputTranscription.text;
@@ -2374,8 +2375,11 @@ async function liveConnect(ui, system, kick) {
         live.ki += sc.outputTranscription.text;
         if (!live.kiEl) live.kiEl = liveBubble("ki", ""); live.kiEl.textContent = live.ki.trim();
       }
-      if (sc.interrupted) liveStopPlayback();
-      if (sc.turnComplete) { liveFlushDu(); liveFlushKi(); }
+      if (sc.interrupted) {
+        liveStopPlayback(); live.kiTurn = false;
+        if (live.kiEl) { live.kiEl.textContent = live.ki.trim() + " …"; liveBubble("sys", "Unterbrochen – sprich einfach weiter."); }
+      }
+      if (sc.turnComplete) { live.kiTurn = false; liveFlushDu(); liveFlushKi(); }
     };
     ws.onclose = ev => {
       if (ws !== live.ws) return;
@@ -2400,7 +2404,8 @@ async function liveMic() {
     if (!live.on) return;
     const inp = ev.inputBuffer.getChannelData(0), n = Math.floor(inp.length / ratio), out = new Int16Array(n);
     // Solange die KI spricht, Stille schicken: sonst hört sie über den Lautsprecher sich selbst.
-    const quiet = live.play && live.play.currentTime < live.playEnd + 0.25;
+    // Auch in kurzen Lücken zwischen den Audio-Stücken stumm bleiben (sonst hält Gemini Geräusche für eine Unterbrechung).
+    const quiet = (live.kiTurn && Date.now() - live.kiLast < 5000) || (live.play && live.play.currentTime < live.playEnd + 0.4);
     if (!quiet) for (let i = 0; i < n; i++) { const v = inp[Math.floor(i * ratio)]; out[i] = Math.max(-1, Math.min(1, v)) * 32767; }
     liveSend({ realtimeInput: { audio: { data: b64FromBytes(new Uint8Array(out.buffer)), mimeType: "audio/pcm;rate=16000" } } });
   };
