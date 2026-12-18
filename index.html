@@ -42,7 +42,8 @@
             --shadow:none; --glass:rgba(28,28,30,.9);
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html { -webkit-text-size-adjust:100%; }
+  html { -webkit-text-size-adjust:100%; overscroll-behavior-y:none; }
+  html, body { overflow-x:clip; }
   body { margin:0; font:16px/1.47 var(--font); letter-spacing:-.011em; background:var(--bg); color:var(--text);
          -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale; font-feature-settings:"cv11","ss01";
          padding:0 0 env(safe-area-inset-bottom); }
@@ -273,7 +274,9 @@
   /* ---------- Einstellungen: Blatt von unten (Handy) / Fenster (Desktop) */
   dialog { border:none; padding:0; background:var(--bg); color:var(--text); max-height:92vh; overflow:auto; }
   dialog::backdrop { background:rgba(0,0,0,.32); backdrop-filter:blur(2px); }
-  dialog[open] { animation:sheet .5s var(--ease) both; }
+  dialog[open] { animation:sheet .5s var(--ease); overscroll-behavior:contain; }
+  dialog.closing { transition:transform .28s cubic-bezier(.4,0,1,1) !important; transform:translateY(105%) !important; }
+  dialog.closing::backdrop { opacity:0; transition:opacity .28s; }
   dialog[open]::backdrop { animation:fadeIn .4s var(--ease) both; }
   @keyframes fadeIn { from { opacity:0; } }
   #settings { width:100%; max-width:100%; margin:auto 0 0; border-radius:14px 14px 0 0; padding:8px 18px calc(20px + env(safe-area-inset-bottom)); }
@@ -338,7 +341,8 @@
     textarea#satz { min-height:120px; }
     #settings { width:min(92vw, 860px); max-width:860px; margin:auto; border-radius:22px; padding:26px 28px; box-shadow:0 30px 80px rgba(0,0,0,.3); }
     #settings::before { display:none; }
-    dialog[open] { animation:zoom .4s var(--spring) both; }
+    dialog[open] { animation:zoom .4s var(--spring); }
+    dialog.closing { transform:scale(.96) !important; opacity:0; transition:transform .2s, opacity .2s !important; }
     @keyframes zoom { from { opacity:0; transform:scale(.94); } to { opacity:1; transform:none; } }
     .settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 18px; }
   }
@@ -974,7 +978,32 @@ function openSettings() {
   $("sStatus").textContent = ""; $("settings").showModal();
 }
 $("openSettings").onclick = openSettings; $("openSettings2").onclick = openSettings; $("setupBtn").onclick = openSettings;
-$("settings").addEventListener("click", e => { if (e.target === $("settings")) $("settings").close(); });
+$("settings").addEventListener("click", e => { if (e.target === $("settings")) closeSheet(); });
+// Blatt weich schließen; am Handy auch durch Herunterziehen
+function closeSheet() {
+  const d = $("settings"); if (!d.open || d.classList.contains("closing")) return;
+  d.classList.add("closing");
+  setTimeout(() => { d.close(); d.classList.remove("closing"); d.style.transform = ""; d.style.transition = ""; }, 270);
+}
+(function () {
+  const d = $("settings"); let s = null;
+  d.addEventListener("touchstart", e => {
+    if (innerWidth >= 900 || e.touches.length !== 1 || e.target.closest("input, select, textarea")) { s = null; return; }
+    s = { y: e.touches[0].clientY, t: Date.now(), top: d.scrollTop, dy: 0 };
+  }, { passive: true });
+  d.addEventListener("touchmove", e => {
+    if (!s) return;
+    s.dy = e.touches[0].clientY - s.y;
+    if (s.top <= 0 && d.scrollTop <= 0 && s.dy > 0) { d.style.transition = "none"; d.style.transform = `translateY(${s.dy}px)`; }
+  }, { passive: true });
+  d.addEventListener("touchend", () => {
+    if (!s) return;
+    const { dy, t, top } = s; s = null;
+    if (top > 0 || dy <= 0) { d.style.transform = ""; return; }
+    if (dy > 120 || (dy > 50 && Date.now() - t < 300)) { d.style.transition = ""; closeSheet(); }
+    else { d.style.transition = "transform .35s cubic-bezier(.34,1.56,.64,1)"; d.style.transform = ""; }
+  }, { passive: true });
+})();
 function storeSettings() {
   LS.set("repo", $("sRepo").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, ""));
   LS.set("token", $("sToken").value.trim()); LS.set("lang", $("sLang").value);
@@ -990,7 +1019,7 @@ function applyTheme() {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 $("sTheme").onchange = () => { LS.set("theme", $("sTheme").value); applyTheme(); };
-$("sSave").onclick = () => { storeSettings(); $("settings").close(); items.forEach(i => { if (i.status === "err") i.status = "wait"; }); saveItems(); flush(); };
+$("sSave").onclick = () => { storeSettings(); closeSheet(); items.forEach(i => { if (i.status === "err") i.status = "wait"; }); saveItems(); flush(); };
 $("sTest").onclick = async () => {
   storeSettings(); const c = cfg(), el = $("sStatus");
   el.className = "status"; el.textContent = "Prüfe …";
@@ -1583,7 +1612,11 @@ async function loadBook(title) {
     const o = document.createElement("option"); o.value = v; o.textContent = t; o.selected = book && v === book.title; return o; }));
   $("bookPage").value = book ? (LS.get("buchSeiten", {})[book.title] || "") : "";
   $("iaUrl").value = book && book.ia ? "https://archive.org/details/" + book.ia : "";
-  bookShowCut();
+  bookShowCut(); talkShortcutUpdate();
+}
+function talkShortcutUpdate() {
+  $("talkShortcutText").textContent = book && $("bookPage").value.trim()
+      ? `Sprich auf Englisch über „${book.title}“ bis Seite ${$("bookPage").value.trim()}.` : "Sprich auf Englisch über das, was du gerade liest. Dafür erst unter „Buch“ ein E-Book hinzufügen.";
 }
 // Text einer Seite: vom Ende der Vorseite bis zum Ende dieser Seite
 function bookPageText(b, page) {
@@ -1620,21 +1653,25 @@ async function iaLeaves(id) {
 let pageImgToken = 0;
 async function showPageImage(page) {
   const box = $("pageImgBox"), note = $("pageImgNote"), id = book && book.ia;
-  const found = id && book.pn ? pnLeaf(book.pn, page) : null, leaves = found ? [found.leaf] : [];
+  let found = id && book.pn ? pnLeaf(book.pn, page) : null;
   box.hidden = !id;
   if (!id) return;
   const token = ++pageImgToken;
-  if (!book.pn) { $("pageImg").hidden = true; note.textContent = "Für Seitenbilder bitte auch die Seitenzahlen einfügen."; return; }
-  if (!leaves.length) { $("pageImg").hidden = true; note.textContent = `Seite ${page} steht nicht in den Seitenzahlen.`; return; }
   note.textContent = "Lade Seitenbild …";
   try {
     const map = await iaLeaves(id);
     if (token !== pageImgToken) return;
-    const svc = map[Math.max(...leaves)];
+    if (!found) {      // Archiv hat keine Seitenzahlen erkannt: Lage der Seite im E-Book auf die Scans übertragen
+      const total = Math.max(...Object.keys(map).map(Number)), st = book.marks.length ? markStart(book, page) : null;
+      const off = st ? st.off : bookCut(book, page).off;
+      if (!off && !st) { $("pageImg").hidden = true; note.textContent = `Seite ${page} lässt sich keinem Scan zuordnen.`; return; }
+      found = { leaf: Math.min(total, Math.max(1, 1 + Math.round(off / book.text.length * (total - 1)))), exact: false };
+    }
+    const svc = map[found.leaf];
     if (!svc) throw new Error("Scan nicht gefunden");
     const img = $("pageImg");
     img.hidden = false;
-    img.onload = () => { if (token === pageImgToken) note.textContent = "Originalseite" + (found.exact ? "" : " (Seitenzahl im Archiv nicht erkannt – Scan geschätzt)") + " – antippen für volle Größe."; };
+    img.onload = () => { if (token === pageImgToken) note.textContent = "Originalseite" + (found.exact ? "" : " (Scan geschätzt – kann eine Seite daneben liegen)") + " – antippen für volle Größe."; };
     img.onerror = () => { if (token === pageImgToken) { img.hidden = true; note.textContent = "Seitenbild nicht verfügbar – ist das Buch bei archive.org frei zugänglich (ohne Ausleihe)?"; } };
     img.src = svc + "/full/900,/0/default.jpg";
     $("pageImgLink").href = svc + "/full/max/0/default.jpg";
@@ -2324,8 +2361,7 @@ function showView(v, dir) {
     if (!rbLoaded && cfg().repo && cfg().token) { rbLoaded = true; rbLoad(); }
     if (!cfg().repo || !cfg().token) $("rbBody").replaceChildren(el("p", "Für den Rückblick erst in den Einstellungen Repo und Zugangsschlüssel eintragen.", "small"));
     loadKnown().then(trainPreview, trainPreview);
-    $("talkShortcutText").textContent = book && $("bookPage").value.trim()
-      ? `Sprich auf Englisch über „${book.title}“ bis Seite ${$("bookPage").value.trim()}.` : "Sprich auf Englisch über das, was du gerade liest. Dafür erst unter „Buch“ ein E-Book hinzufügen.";
+    talkShortcutUpdate();
   }
   window.scrollTo({ top: 0 });
 }
