@@ -255,6 +255,7 @@
   .bubble { max-width:84%; padding:9px 14px; border-radius:20px; font-size:15.5px; line-height:1.42; animation:pop .35s var(--spring) both; transform-origin:bottom left; }
   .bubble.ki { align-self:flex-start; background:var(--fill); border-bottom-left-radius:6px; }
   .bubble.ich { align-self:flex-end; background:var(--accent); color:#fff; border-bottom-right-radius:6px; transform-origin:bottom right; }
+  .bubble.ich.prov { opacity:.6; }
   .bubble.sys { align-self:center; background:none; color:var(--muted); font-size:12.5px; padding:4px; font-weight:500; }
   #liveFeedback, #grLiveFeedback { text-align:left; }
   #liveFeedback h3, #grLiveFeedback h3 { font-size:16px; margin:0 0 6px; }
@@ -2363,7 +2364,7 @@ async function liveConnect(ui, system, kick, resume) {
     $(ui.btn).classList.add("on"); $(ui.btn).textContent = "Gespräch beenden";
     $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
   }
-  live.sys = system; live.kick = kick;
+  live.sys = system; live.kick = kick; live.setupOk = false;
   const connecting = liveBubble("sys", resume ? "Verbindung kurz weg – verbinde neu …" : "Verbinde …");
   try {
     const model = live.model = await liveModel();
@@ -2371,11 +2372,14 @@ async function liveConnect(ui, system, kick, resume) {
     ws.onopen = () => liveSend({ setup: { model: "models/" + model,
       generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: LS.get("ttsVoice", "Kore") } } } },
       systemInstruction: { parts: [{ text: system }] },
-      inputAudioTranscription: {}, outputAudioTranscription: {} } });
+      // Griechisch: Sprach-Hinweis für die Mitschrift (sonst rät Gemini oft Portugiesisch o. Ä.)
+      inputAudioTranscription: ui.lang === "el" && !LS.get("liveNoLangHint", false) ? { languageCodes: ["el-GR", "de-DE"] } : {},
+      outputAudioTranscription: {} } });
     ws.onmessage = async ev => {
       if (ws !== live.ws) return;
       let msg; try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
       if (msg.setupComplete) {
+        live.setupOk = true;
         connecting.textContent = resume ? "Wieder verbunden – weiter geht's." : "Verbunden – sprich einfach los, wenn sie fertig ist.";
         await liveMic();
         liveSend({ clientContent: { turns: [{ role: "user", parts: [{ text: kick }] }], turnComplete: true } });
@@ -2386,7 +2390,12 @@ async function liveConnect(ui, system, kick, resume) {
       if ((sc.modelTurn || sc.outputTranscription) && !live.kiTurn) liveUserTurnDone();    // dein Beitrag ist fertig
       if (sc.modelTurn || sc.outputTranscription) { live.kiTurn = true; live.kiLast = Date.now(); }   // KI ist dran: Mikrofon bleibt stumm, bis sie fertig ist
       for (const part of (sc.modelTurn && sc.modelTurn.parts) || []) if (part.inlineData && part.inlineData.data) livePlay(part.inlineData.data);
-      if (sc.inputTranscription && sc.inputTranscription.text && live.ui.lang !== "el") {   // Griechisch: eigene Mitschrift
+      if (sc.inputTranscription && sc.inputTranscription.text && live.ui.lang === "el" && !live.kiTurn) {   // Griechisch: erst vorläufig, dann genaue eigene Mitschrift
+        live.prov = (live.prov || "") + sc.inputTranscription.text;
+        if (!live.duEl) live.duEl = liveBubble("ich prov", "");
+        live.duEl.textContent = live.prov.trim();
+      }
+      if (sc.inputTranscription && sc.inputTranscription.text && live.ui.lang !== "el") {
         live.du += sc.inputTranscription.text;
         if (!live.duEl) live.duEl = liveBubble("ich", ""); live.duEl.textContent = live.du.trim();
         if (live.ki) liveFlushKi();
@@ -2406,6 +2415,10 @@ async function liveConnect(ui, system, kick, resume) {
       if (ws !== live.ws) return;
       if (live.on) {
         const reason = ev.reason || "";
+        if (!live.setupOk && /languageCodes|language_codes|Unknown name|Invalid JSON/i.test(reason) && !LS.get("liveNoLangHint", false)) {
+          LS.set("liveNoLangHint", true);              // Server kennt den Sprach-Hinweis nicht: ohne verbinden
+          liveConnect(live.ui, live.sys, live.kick, live.log.length > 0); return;
+        }
         if (/model|not found|not supported/i.test(reason)) liveMarkBad(live.model);     // dieses Modell eine Weile meiden
         // Mitten im Gespräch abgebrochen (z. B. „CONTENT_TYPE_AUDIO … not supported“): automatisch neu verbinden, Gespräch geht weiter
         if (live.log.length && (live.retries || 0) < 2 && ev.code !== 1000) {
@@ -2432,13 +2445,15 @@ function pcmWav(chunks, rate) {
 }
 function liveUserTurnDone() {
   if (live.ui.lang !== "el") return;
-  const buf = live.userBuf, spoke = live.userSpeech; live.userBuf = []; live.userSpeech = false;
-  if (!spoke) return;
-  let a = buf.findIndex(f => f.loud), b = buf.length - 1; while (b > a && !buf[b].loud) b--;
+  const buf = live.userBuf, spoke = live.userSpeech, prov = live.duEl; live.userBuf = []; live.userSpeech = false; live.duEl = null; live.prov = "";
+  if (!spoke && !prov) return;
+  if (!buf.length) { if (prov) prov.classList.remove("prov"); return; }
+  let a = spoke ? buf.findIndex(f => f.loud) : 0, b = buf.length - 1; if (spoke) while (b > a && !buf[b].loud) b--;
   const chunks = buf.slice(Math.max(0, a - 4), b + 6).map(f => f.pcm);
   const lastKi = [...live.log].reverse().find(h => h.wer === "partner");
   const entry = { wer: "reader", text: "" }; live.log.push(entry);
-  const bubble = liveBubble("ich", "…");
+  const bubble = prov || liveBubble("ich prov", "…");
+  if (!bubble.textContent) bubble.textContent = "…";
   const prompt = `Transcribe this short audio exactly as spoken. The speaker is a German beginner speaking Modern Greek (sometimes German or a mix).
 Write Greek words in Greek letters with accents, German words in German. Keep the learner's mistakes and their exact word order;
 do not correct, improve, guess or complete anything. Write only words you actually hear in this audio.${lastKi ? `
@@ -2447,8 +2462,8 @@ If there is no understandable speech, return an empty text.`;
   live.pend.push(geminiJson({ contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: pcmWav(chunks, 16000) } }] }],
     generationConfig: { temperature: 0, maxOutputTokens: 300, responseMimeType: "application/json",
       responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" } }, required: ["text"] } } }, 25000, true)
-    .then(r => { entry.text = (r.text || "").trim(); bubble.textContent = entry.text || "(nicht verstanden)"; })
-    .catch(() => { bubble.textContent = "(Mitschrift nicht möglich)"; }));
+    .then(r => { entry.text = (r.text || "").trim(); bubble.textContent = entry.text || "(nicht verstanden)"; bubble.classList.remove("prov"); })
+    .catch(() => { if (!bubble.textContent || bubble.textContent === "…") bubble.textContent = "(Mitschrift nicht möglich)"; else entry.text = bubble.textContent; bubble.classList.remove("prov"); }));
 }
 function liveFlushDu() { if (live.du.trim()) live.log.push({ wer: "reader", text: live.du.trim() }); live.du = ""; live.duEl = null; }
 function liveFlushKi() { if (live.ki.trim()) live.log.push({ wer: "partner", text: live.ki.trim() }); live.ki = ""; live.kiEl = null; }
