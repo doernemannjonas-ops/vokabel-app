@@ -1094,12 +1094,31 @@ $("sTest").onclick = async () => {
 let speaking = false;
 const GEM = "https://generativelanguage.googleapis.com/v1beta";
 
+// Kurze Aufgaben brauchen kein langes "Nachdenken" – das kostete beim Training viele Sekunden.
+// Gemini 3+: thinkingLevel (minimal, sonst low); 2.5 Flash: thinkingBudget 0. Kennt ein Modell die Einstellung
+// nicht (HTTP 400), wird die nächste probiert und die funktionierende gemerkt.
+function thinkingOptions(model) {
+  const v = parseFloat((model.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  if (v >= 3) return [{ thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
+  if (/2\.5-flash(?!-lite)/.test(model)) return [{ thinkingBudget: 0 }, null];
+  return [null];
+}
 async function geminiCall(model, body, signal) {
-  return fetch(`${GEM}/models/${model}:generateContent`, {
+  const send = tc => fetch(`${GEM}/models/${model}:generateContent`, {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", "x-goog-api-key": cfg().gemini },
-    body: JSON.stringify(body),
+    body: JSON.stringify(tc ? { ...body, generationConfig: { ...(body.generationConfig || {}), thinkingConfig: tc } } : body),
   });
+  if (body.generationConfig && body.generationConfig.thinkingConfig) return send(null);
+  const known = LS.get("thinkCfg", {}), opts = thinkingOptions(model);
+  const list = model in known ? [known[model]] : opts;
+  for (let i = 0; i < list.length; i++) {
+    const r = await send(list[i]);
+    if (r.status !== 400 || !list[i] || i === list.length - 1) {
+      if (r.ok && !(model in known)) { known[model] = list[i]; LS.set("thinkCfg", known); }
+      return r;
+    }
+  }
 }
 
 async function geminiQuick(satz, wort) {
@@ -1375,7 +1394,8 @@ function onAudio(data, rate) {
   }
   seg.chunks.push(frame); seg.totalMs += ms;
   if (loud) { seg.speechMs += ms; seg.silenceMs = 0; } else seg.silenceMs += ms;
-  const pause = (cfg().pause + (VOICE[mode] ? 1 : 0)) * 1000;   // beim Antworten darf man nachdenken
+  // Training: 2 s Stille reichen (vorher 4 s); Buchgespräch: Lesemodus-Pause + 1 s zum Nachdenken
+  const pause = (mode === "train" ? 2 : cfg().pause + (VOICE[mode] ? 1 : 0)) * 1000;
   if (seg.silenceMs >= pause || seg.totalMs >= VAD.maxMs) finishSegment();
 }
 
@@ -2084,7 +2104,7 @@ function trainAnnounce() {
   micState("Deine Antwort …", "live");
   const parts = t.art === "uebersetzen"
     ? [[uebLang() === "el" ? "Sag auf Griechisch:" : "Sag auf Englisch:", "de-DE"], [t.satz_de, "de-DE"]]
-    : [[t.frage, tLang()], ["Benutze das Wort", "de-DE"], [t.wort, tLang()]];
+    : [[t.frage, tLang()]];                     // das Zielwort steht nur auf dem Bildschirm
   speakParts(parts);
 }
 
