@@ -17,11 +17,98 @@
   * { box-sizing:border-box; }
   body { margin:0; font:16px/1.45 system-ui, -apple-system, Roboto, sans-serif; background:var(--bg); color:var(--text);
          padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-  main { max-width:560px; margin:0 auto; padding:12px 16px 40px; }
-  header { display:flex; align-items:center; justify-content:space-between; margin:4px 0 12px; }
-  h1 { font-size:22px; margin:0; }
+  /* ---------- Grundgerüst: Handy = eine Spalte + Leiste unten, Desktop = Seitenleiste + mehrspaltige Ansichten */
+  main { max-width:620px; margin:0 auto; padding:10px 16px calc(84px + env(safe-area-inset-bottom)); }
+  .topbar { display:flex; align-items:center; gap:10px; margin:4px 0 12px; }
+  .topbar h1 { font-size:22px; margin:0; flex:1; }
+  .stats { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+  @media (max-width: 899px) { .stats .stat:nth-child(2) { display:none; } }
+  .stat { font-size:12px; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:999px; padding:3px 9px; white-space:nowrap; }
+  .stat b { color:var(--text); font-weight:650; }
+  .view { display:none; }
+  body[data-view="lesen"] #view-lesen, body[data-view="buch"] #view-buch,
+  body[data-view="ueben"] #view-ueben, body[data-view="woerter"] #view-woerter { display:block; }
+  .card-title { font-size:16px; margin:0 0 10px; display:flex; align-items:baseline; gap:8px; }
+  .nav { position:fixed; left:0; right:0; bottom:0; z-index:50; display:flex; justify-content:space-around;
+         background:color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter:blur(10px);
+         border-top:1px solid var(--line); padding:6px 4px calc(6px + env(safe-area-inset-bottom)); }
+  .nav .brand, .nav .nav-stats, .nav .nav-settings { display:none; }
+  .nav-btn { position:relative; flex:1; max-width:120px; display:flex; flex-direction:column; align-items:center; gap:2px;
+             background:none; border:none; color:var(--muted); font:500 12px system-ui, sans-serif; padding:6px 4px; border-radius:12px; cursor:pointer; }
+  .nav-btn .ni { font-size:22px; line-height:1; display:flex; }
+  .nav-btn.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
+  .nav-dot { position:absolute; top:4px; right:calc(50% - 18px); width:8px; height:8px; border-radius:50%; background:var(--rec); }
+  .page-view img { display:block; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 10px; }
+  .chip { background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:999px; padding:5px 12px; font:500 13px system-ui, sans-serif; cursor:pointer; }
+  span.chip { cursor:default; }
+  .chip.on { background:var(--accent); border-color:var(--accent); color:var(--accent-text); }
+  .words-head { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; }
+  .words-list li { align-items:center; }
+  .words-list .wt { min-width:0; flex:1; }
+  .words-list .wmeta { font-size:12px; color:var(--muted); }
+  .say-btn { background:none; border:1px solid var(--line); border-radius:50%; width:34px; height:34px; flex:none; cursor:pointer; color:var(--text); }
+
+  @media (min-width: 900px) {
+    body { padding:0; }
+    .app { display:grid; grid-template-columns:220px 1fr; min-height:100vh; }
+    .nav { position:sticky; top:0; height:100vh; flex-direction:column; justify-content:flex-start; gap:4px;
+           border-top:none; border-right:1px solid var(--line); padding:18px 12px; background:var(--card); backdrop-filter:none; }
+    .nav .brand { display:flex; align-items:center; gap:10px; font:700 19px system-ui, sans-serif; padding:4px 12px 18px; }
+    .brand-mark { width:30px; height:30px; border-radius:9px; background:var(--accent); color:var(--accent-text); display:grid; place-items:center; font-size:16px; }
+    .nav-btn { flex:none; max-width:none; flex-direction:row; gap:12px; font-size:15px; padding:10px 12px; }
+    .nav-btn .ni { font-size:18px; width:22px; text-align:center; }
+    .nav-dot { position:static; margin-left:auto; }
+    .nav .nav-stats { display:block; margin-top:auto; padding:12px; font-size:13px; color:var(--muted); line-height:1.7; }
+    .nav .nav-settings { display:flex; }
+    .nav-stats b { color:var(--text); }
+    main { max-width:1400px; width:100%; padding:22px 32px 40px; margin:0; }
+    #openSettings2, .topbar .stats { display:none; }
+    .topbar h1 { font-size:26px; }
+    body[data-view="lesen"] #view-lesen, body[data-view="ueben"] #view-ueben { display:grid; grid-template-columns:minmax(380px, 1fr) minmax(340px, 1fr); gap:20px; align-items:start; }
+    body[data-view="buch"] #view-buch { display:grid; grid-template-columns:minmax(360px, 420px) 1fr; gap:20px; align-items:start; }
+    body[data-view="woerter"] #view-woerter { display:block; }
+    .card { margin-bottom:20px; }
+    .page-card .page-view { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); column-gap:16px; align-items:start; }
+    .page-card #pageViewHead, .page-card #pageAdjust { grid-column:1 / -1; }
+    .page-card #pageViewText { max-height:calc(100vh - 200px) !important; margin-top:6px !important; font-size:16px !important; }
+    .page-card #pageViewText { grid-column:1 / -1; grid-row:3; }
+    .page-card #pageImgBox:not([hidden]) ~ #pageViewText { grid-column:2; }
+    .page-card #pageImgBox { grid-column:1; grid-row:3; position:sticky; top:20px; }
+    .page-card #pageImg { max-height:calc(100vh - 200px); object-fit:contain; }
+    .words-head { flex-direction:row; align-items:center; justify-content:space-between; }
+    .words-head input { max-width:360px; }
+    .words-list { columns:2; column-gap:28px; }
+    .words-list li { break-inside:avoid; }
+    textarea#satz { min-height:120px; }
+  }
+  @media (min-width: 1400px) {
+    .words-list { columns:3; }
+  }
   .icon-btn { background:none; border:none; color:var(--muted); font-size:22px; padding:8px; cursor:pointer; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px;
+          box-shadow:0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.03); }
+  .hero { text-align:center; padding:22px 16px 18px; }
+  .cta-round { width:148px; height:148px; border-radius:50%; margin:4px auto 12px; flex-direction:column; gap:6px; border:none; cursor:pointer;
+               background:radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--accent) 75%, #fff), var(--accent)); color:var(--accent-text);
+               box-shadow:0 10px 30px color-mix(in srgb, var(--accent) 35%, transparent); font:600 15px system-ui, sans-serif; transition:transform .15s; }
+  .cta-round:active { transform:scale(.97); }
+  .cta-round .cta-icon { font-size:40px; line-height:1; }
+  .cta-round.on { background:radial-gradient(circle at 30% 25%, #ff8a80, var(--rec)); color:#fff; animation:pulse 1.8s infinite; }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 color-mix(in srgb, var(--rec) 45%, transparent); } 70% { box-shadow:0 0 0 22px transparent; } 100% { box-shadow:0 0 0 0 transparent; } }
+  .hero-sub { color:var(--muted); font-size:14px; margin:0 auto 12px; max-width:420px; }
+  .hero #dimBtn { max-width:320px; margin:0 auto 6px; display:block; }
+  .manual { padding:12px 16px; }
+  .manual summary { cursor:pointer; list-style:none; margin:0; }
+  .manual summary::-webkit-details-marker { display:none; }
+  .manual summary::after { content:"▾"; margin-left:auto; color:var(--muted); }
+  .manual[open] summary { margin-bottom:12px; }
+  .manual[open] summary::after { content:"▴"; }
+  .stepper { display:flex; gap:8px; }
+  .stepper input { text-align:center; font-size:20px; font-weight:650; }
+  .stepper button { width:52px; flex:none; font-size:22px; padding:0; }
+  #bookSetup { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; }
+  #bookSetup summary { cursor:pointer; }
   label { display:block; font-size:13px; color:var(--muted); margin:0 0 4px; }
   input, textarea, select { width:100%; font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line);
          border-radius:10px; padding:10px 12px; }
@@ -38,7 +125,16 @@
   .mic.on { background:var(--rec); color:#fff; border-color:var(--rec); }
   .hint { font-size:13px; color:var(--muted); margin:6px 0 0; }
   .interim { color:var(--muted); font-style:italic; min-height:1.4em; font-size:14px; margin-top:6px; }
-  .status { font-size:14px; min-height:1.4em; margin:10px 0 0; text-align:center; }
+  .status { font-size:14px; margin:10px 0 0; text-align:center; }
+  .status:empty { display:none; }
+  .link-btn { margin-left:auto; background:none; border:none; padding:2px 4px; font:inherit; font-size:13px; font-weight:500; color:var(--muted); cursor:pointer; width:auto; min-height:0; box-shadow:none; }
+  .link-btn:hover { color:var(--accent); }
+  .card-title { display:flex; align-items:center; gap:8px; }
+  .settings-grid h3 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:6px 0 10px; }
+  @media (min-width:900px) {
+    dialog#settings { width:min(92vw, 860px); padding:26px 28px; }
+    .settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px 32px; }
+  }
   .status.ok { color:var(--ok); } .status.err { color:var(--err); }
   .read-mode { border-color:var(--rec); }
   .read-mode .big { font-size:15px; }
@@ -57,7 +153,7 @@
   dialog::backdrop { background:rgba(0,0,0,.45); }
   .small { font-size:13px; color:var(--muted); }
   a { color:var(--accent); }
-  .hidden { display:none !important; }
+  .hidden, [hidden] { display:none !important; }
   #dimBtn { width:100%; margin-bottom:10px; }
   #dimOverlay { position:fixed; inset:0; background:#000; z-index:9999; display:flex; align-items:center;
                 justify-content:center; cursor:none; touch-action:none; }
@@ -83,19 +179,47 @@
 </style>
 </head>
 <body>
+<div class="app">
+<nav class="nav" id="nav" aria-label="Bereiche">
+  <div class="brand"><span class="brand-mark">V</span>Vokabeln</div>
+  <button type="button" class="nav-btn" data-view="lesen"><span class="ni"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></span><span class="nl">Lesen</span></button>
+  <button type="button" class="nav-btn" data-view="buch"><span class="ni"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5c3-1.5 6-1.5 10 1 4-2.5 7-2.5 10-1v14c-3-1.5-6-1.5-10 1-4-2.5-7-2.5-10-1z"/><path d="M12 6v14"/></svg></span><span class="nl">Buch</span></button>
+  <button type="button" class="nav-btn" data-view="ueben"><span class="ni"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg></span><span class="nl">Üben</span><span class="nav-dot" id="navDot" hidden></span></button>
+  <button type="button" class="nav-btn" data-view="woerter"><span class="ni"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 2h12a2 2 0 0 1 2 2v12"/></svg></span><span class="nl">Wörter</span></button>
+  <div class="nav-stats" id="navStats"></div>
+  <button class="nav-btn nav-settings" id="openSettings" type="button" aria-label="Einstellungen"><span class="ni"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span><span class="nl">Einstellungen</span></button>
+</nav>
 <main>
-  <header>
-    <h1>Vokabeln</h1>
-    <button class="icon-btn" id="openSettings" aria-label="Einstellungen">⚙︎</button>
+  <header class="topbar">
+    <h1 id="viewTitle">Lesen</h1>
+    <div class="stats" id="stats"></div>
+    <button class="icon-btn" id="openSettings2" aria-label="Einstellungen"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </header>
-
   <div class="card" id="setupNotice" hidden>
     <strong>Noch nicht eingerichtet.</strong>
     <p class="small">Trag einmal den GitHub-Zugangsschlüssel und das Repo ein. Bis dahin werden Wörter auf dem Handy gesammelt.</p>
     <button class="secondary" id="setupBtn">Einrichten</button>
   </div>
 
-  <div class="card" id="entryCard">
+  <section class="view" id="view-lesen" data-view="lesen">
+    <div class="col">
+  <div class="card hero" id="heroCard">
+    <button class="mic cta-round" id="readBtn" type="button"><span class="cta-icon"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></span><span class="cta-label" id="readLabel">Lesemodus starten</span></button>
+    <p class="hero-sub" id="heroSub">Freihändig: Satz vorlesen, dann „word“ und das Wort sagen. Die Übersetzung hörst du sofort.</p>
+    <button class="secondary" id="dimBtn" type="button" hidden>🌙 Bildschirm abdunkeln</button>
+    <p class="mic-state" id="micState" hidden></p>
+    <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt. Danach „more“ sagen für eine kurze Erklärung.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
+    <div class="status" id="status" role="status"></div>
+    <div class="answer" id="answer" hidden aria-live="polite">
+      <div class="aw" id="answerWord"></div>
+      <div class="at" id="answerText"></div>
+      <div class="ah" id="answerHint"></div>
+      <button class="wrong" id="answerDelete" type="button" hidden>✕ Falsch erkannt – löschen</button>
+    </div>
+  </div>
+
+  <details class="card manual" id="entryCard">
+    <summary class="card-title manual-sum">⌨️ Manuell eingeben</summary>
     <div class="field">
       <label for="satz">Satz aus dem Buch</label>
       <textarea id="satz" placeholder="He loitered by the gate, pretending to read the notice."></textarea>
@@ -111,24 +235,28 @@
       <datalist id="buecher"></datalist>
     </div>
     <div class="row" style="margin-bottom:10px">
-      <button class="secondary mic" id="micBtn" type="button">🎤 Sprechen</button>
-      <button class="secondary mic" id="readBtn" type="button">📖 Lesemodus</button>
+      <button class="secondary mic" id="micBtn" type="button">🎤 Einmal sprechen</button>
+      <button class="primary" id="saveBtn" type="button">Speichern</button>
     </div>
-    <button class="secondary" id="dimBtn" type="button" hidden>🌙 Bildschirm abdunkeln</button>
-    <button class="primary" id="saveBtn" type="button">Speichern</button>
-    <div class="status" id="status" role="status"></div>
-    <div class="answer" id="answer" hidden aria-live="polite">
-      <div class="aw" id="answerWord"></div>
-      <div class="at" id="answerText"></div>
-      <div class="ah" id="answerHint"></div>
-      <button class="wrong" id="answerDelete" type="button" hidden>✕ Falsch erkannt – löschen</button>
+  </details>
     </div>
-    <p class="mic-state" id="micState" hidden></p>
-    <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt. Danach „more“ sagen für eine kurze Erklärung.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
+    <div class="col">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <strong>Zuletzt</strong>
+      <span class="small" id="queueInfo"></span>
+    </div>
+    <ul id="list"></ul>
+    <p class="small" id="emptyList">Noch keine Wörter.</p>
   </div>
+    </div>
+  </section>
 
+  <section class="view" id="view-buch" data-view="buch">
+    <div class="col">
   <div class="card" id="talkCard">
-    <button class="secondary mic" id="talkBtn" type="button" style="width:100%">📚 Buchgespräch</button>
+    <h2 class="card-title">📚 Buchgespräch</h2>
+    <button class="primary mic" id="talkBtn" type="button" style="width:100%">Gespräch starten</button>
     <p class="hint">Sprich auf Englisch über das, was du gelesen hast. Die KI kennt das Buch nur bis zu deiner Seite. „stop“ beendet das Gespräch.</p>
     <p class="mic-state" id="talkState" hidden></p>
     <div class="answer" id="talkBox" hidden>
@@ -136,12 +264,25 @@
       <div class="aw" id="talkReply" style="font-size:17px;font-weight:500"></div>
       <div class="ah" id="talkFix"></div>
     </div>
-    <details id="bookSetup" style="margin-top:10px">
-      <summary class="small" id="bookSummary">Buch einrichten</summary>
-      <div class="field" style="margin-top:8px">
-        <label for="bookSel">Buch</label>
-        <select id="bookSel"></select>
+  </div>
+
+  <div class="card" id="bookCard">
+    <h2 class="card-title">📖 Mein Buch</h2>
+    <div class="field">
+      <select id="bookSel" aria-label="Buch"></select>
+    </div>
+    <div class="field" id="pageField">
+      <label for="bookPage">Gelesen bis Seite</label>
+      <div class="stepper">
+        <button type="button" class="secondary" id="pageMinus" aria-label="Eine Seite zurück">−</button>
+        <input id="bookPage" inputmode="numeric" autocomplete="off" placeholder="z. B. 84">
+        <button type="button" class="secondary" id="pagePlus" aria-label="Eine Seite weiter">+</button>
       </div>
+    </div>
+    <div class="small" id="bookInfo"></div>
+    <details id="bookSetup">
+      <summary class="small" id="bookSummary">Buch hinzufügen &amp; einrichten</summary>
+      <div style="height:8px"></div>
       <div class="field">
         <label for="bookFile">E-Book hochladen (EPUB)</label>
         <input type="file" id="bookFile" accept=".epub,application/epub+zip">
@@ -156,12 +297,13 @@
         <label for="iaUrl">Seitenbilder (optional): Adresse des Buches bei archive.org</label>
         <input id="iaUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://archive.org/details/…">
       </div>
-      <div class="field">
-        <label for="bookPage">Ich habe gelesen bis Seite</label>
-        <input id="bookPage" inputmode="numeric" autocomplete="off" placeholder="z. B. 84">
-      </div>
-      <div class="small" id="bookInfo"></div>
-      <div id="pageView" hidden>
+    </details>
+  </div>
+    </div>
+    <div class="col col-wide">
+  <div class="card page-card" id="pageCard">
+    <h2 class="card-title">Seite <span id="pageCardNo"></span></h2>
+      <div id="pageView" hidden class="page-view">
         <div class="small" id="pageViewHead" style="margin-top:8px;font-weight:600"></div>
         <div class="row" id="pageAdjust" style="margin-top:6px" hidden>
           <button class="secondary" id="pageEarlier" type="button">◀ Text zu weit</button>
@@ -173,11 +315,16 @@
         </div>
         <div id="pageViewText" style="max-height:45vh;overflow:auto;white-space:pre-wrap;font-size:15px;line-height:1.5;padding:10px 12px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg)"></div>
       </div>
-    </details>
+    <p class="small" id="pageEmpty">Trag links ein, bis zu welcher Seite du gelesen hast – hier erscheinen dann die Originalseite und ihr Text.</p>
   </div>
+    </div>
+  </section>
 
+  <section class="view" id="view-ueben" data-view="ueben">
+    <div class="col">
   <div class="card" id="trainCard">
-    <button class="secondary mic" id="trainBtn" type="button" style="width:100%">🗣 Sprech-Training</button>
+    <h2 class="card-title">🗣 Sprech-Training</h2>
+    <button class="primary mic" id="trainBtn" type="button" style="width:100%">Training starten</button>
     <p class="hint" id="trainHint">Die App gibt dir kleine Aufgaben mit deinen Wörtern, du antwortest laut auf Englisch und bekommst kurzes Feedback. Sag „skip“ zum Überspringen, „again“ zum Wiederholen, „stop“ zum Beenden.</p>
     <p class="mic-state" id="trainState" hidden></p>
     <div class="answer" id="trainBox" hidden>
@@ -186,28 +333,55 @@
       <div class="ah" id="trainFeedback"></div>
       <div class="at" id="trainBetter" style="font-size:18px"></div>
     </div>
+    <div id="trainNext" hidden><div class="small" style="margin-top:12px">Als Nächstes dran:</div><div class="chips" id="trainNextList"></div></div>
   </div>
-
   <div class="card rb" id="rbCard">
-    <button class="secondary" id="rbBtn" type="button" style="width:100%">📅 Wochenrückblick<span class="badge" id="rbBadge" hidden>neu</span></button>
-    <div id="rbBody" hidden></div>
-    <button class="secondary" id="nlmBtn" type="button" style="width:100%;margin-top:10px">🎧 Für NotebookLM-Podcast kopieren</button>
+    <h2 class="card-title">📅 Wochenrückblick<span class="badge" id="rbBadge" hidden>neu</span>
+      <button class="link-btn" id="rbBtn" type="button">neu laden</button></h2>
+    <div id="rbBody"><p class="small">Lade …</p></div>
+  </div>
+    </div>
+    <div class="col">
+  <div class="card" id="talkShortcut">
+    <h2 class="card-title">📚 Buchgespräch</h2>
+    <p class="small" id="talkShortcutText">Sprich auf Englisch über das, was du gerade liest.</p>
+    <button class="secondary" id="talkShortcutBtn" type="button" style="width:100%">Zum Buchgespräch</button>
+  </div>
+  <div class="card" id="podCard">
+    <h2 class="card-title">🎧 Podcast mit deinen Wörtern</h2>
+    <p class="small">Kopiert eine Anweisung für NotebookLM: ein 5–10-Minuten-Podcast über ein Thema deiner Wahl, in dem deine neuen Wörter natürlich vorkommen – plus „word corner“ für den Rest.</p>
+    <button class="secondary" id="nlmBtn" type="button" style="width:100%">Anweisung kopieren</button>
     <div class="small" id="nlmInfo" hidden></div>
   </div>
-
-  <div class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <strong>Zuletzt</strong>
-      <span class="small" id="queueInfo"></span>
     </div>
-    <ul id="list"></ul>
-    <p class="small" id="emptyList">Noch keine Wörter.</p>
+  </section>
+
+  <section class="view" id="view-woerter" data-view="woerter">
+    <div class="col col-full">
+  <div class="card words-card" id="wordsCard">
+    <div class="words-head">
+      <h2 class="card-title">Meine Wörter <span class="small" id="wordsCount"></span></h2>
+      <input id="wordsSearch" type="search" placeholder="Suchen (englisch oder deutsch) …" autocomplete="off">
+    </div>
+    <div class="chips" id="wordsFilter">
+      <button type="button" class="chip on" data-f="alle">Alle</button>
+      <button type="button" class="chip" data-f="woche">Diese Woche</button>
+      <button type="button" class="chip" data-f="monat">Dieser Monat</button>
+    </div>
+    <ul id="wordsList" class="words-list"></ul>
+    <p class="small" id="wordsEmpty" hidden>Keine Wörter gefunden.</p>
   </div>
+    </div>
+  </section>
 </main>
+</div>
 <div id="dimOverlay" hidden><p id="dimHint">Zweimal tippen zum Aufwecken</p></div>
 
 <dialog id="settings">
   <h2 style="margin-top:0;font-size:19px">Einstellungen</h2>
+  <div class="settings-grid">
+  <div>
+  <h3>Zugänge</h3>
   <div class="field">
     <label for="sRepo">Repo (Besitzer/Name)</label>
     <input id="sRepo" placeholder="name/vokabulary" autocapitalize="off" spellcheck="false">
@@ -215,12 +389,23 @@
   <div class="field">
     <label for="sToken">GitHub-Zugangsschlüssel (fine-grained)</label>
     <input id="sToken" type="password" placeholder="github_pat_…" autocapitalize="off" spellcheck="false">
-    <p class="small">Wird nur auf diesem Handy gespeichert. Rechte: nur dieses Repo, „Contents: Read and write“.</p>
+    <p class="small">Bleibt nur auf diesem Gerät. Rechte: nur dieses Repo, „Contents: Read and write“.</p>
   </div>
+  <div class="field">
+    <label for="sGemini">Gemini-API-Schlüssel</label>
+    <input id="sGemini" type="password" placeholder="AIza…" autocapitalize="off" spellcheck="false">
+    <p class="small">Bleibt nur auf diesem Gerät. Für Sofort-Übersetzung, Spracherkennung, Training und Buchgespräch. Die Anki-Karte entsteht auch ohne.</p>
+  </div>
+  <div class="field">
+    <label>KI-Modelle</label>
+    <p class="small" id="sModels"></p>
+  </div>
+  </div>
+  <div>
+  <h3>Sprache & Stimme</h3>
   <div class="field">
     <label for="sEngine">Spracherkennung</label>
     <select id="sEngine"><option value="gemini">Gemini hört zu (genauer, empfohlen)</option><option value="browser">Browser (Text läuft live mit, ungenauer)</option></select>
-    <p class="small">Gemini braucht den Gemini-Schlüssel unten.</p>
   </div>
   <div class="field">
     <label for="sLang">Englisch-Variante</label>
@@ -230,13 +415,14 @@
     <label class="check"><input type="checkbox" id="sSpeak"> Übersetzung sofort anzeigen und vorlesen</label>
   </div>
   <div class="field">
-    <label for="sGemini">Gemini-API-Schlüssel (für die Sofort-Übersetzung)</label>
-    <input id="sGemini" type="password" placeholder="AIza…" autocapitalize="off" spellcheck="false">
-    <p class="small">Wird nur auf diesem Handy gespeichert. Ohne Schlüssel gibt es keine Sofort-Übersetzung, die Anki-Karte entsteht trotzdem.</p>
+    <label class="check"><input type="checkbox" id="sNatural"> Natürliche KI-Stimme für Training & Buchgespräch</label>
+    <p class="small">Gemini spricht statt der Handy-Stimme – klingt viel menschlicher, braucht etwa 1–2 s länger. Klappt es nicht (z. B. Tageslimit), spricht automatisch wieder die Handy-Stimme.</p>
   </div>
   <div class="field">
     <label for="sPause">Lesemodus: Pause bis zum Speichern</label>
     <select id="sPause"><option value="2">2 Sekunden</option><option value="3">3 Sekunden</option><option value="4">4 Sekunden</option><option value="5">5 Sekunden</option></select>
+  </div>
+  </div>
   </div>
   <div class="status" id="sStatus"></div>
   <div class="row" style="margin-top:12px">
@@ -254,7 +440,8 @@ const LS = {
 };
 const cfg = () => ({ repo: LS.get("repo", ""), token: LS.get("token", ""), lang: LS.get("lang", "en-GB"),
                      gemini: LS.get("gemini", ""), speak: LS.get("speak", true), pause: LS.get("pause", 3),
-                     model: LS.get("geminiModel", "gemini-2.5-flash-lite"), engine: LS.get("engine", "gemini") });
+                     model: LS.get("geminiModel", "gemini-2.5-flash-lite"), engine: LS.get("engine", "gemini"),
+                     natural: LS.get("natural", false) });
 
 // ------------------------------------------------------------ Liste & Warteschlange
 let items = LS.get("items", []);   // [{entry, status: wait|ok|err, msg}]
@@ -311,7 +498,7 @@ function addEntry(satz, wort, quick) {
   if (entry.quelle) rememberBook();
   const item = { entry, status: "wait" };
   if (quick) item.quick = quick;
-  items.unshift(item); saveItems(); render();
+  items.unshift(item); saveItems(); render(); markActive();
   flush();
   if (quick) announce(item); else quickTranslate(item);
   return true;
@@ -415,8 +602,8 @@ $("quelle").addEventListener("change", rememberBook);
 renderBooks();
 
 // ------------------------------------------------------------ Spracherkennung
-const VOICE = { train: { btn: "trainBtn", card: "trainCard", state: "trainState", on: "■ Training beenden", off: "🗣 Sprech-Training" },
-                talk: { btn: "talkBtn", card: "talkCard", state: "talkState", on: "■ Gespräch beenden", off: "📚 Buchgespräch" } };
+const VOICE = { train: { btn: "trainBtn", card: "trainCard", state: "trainState", on: "■ Training beenden", off: "Training starten" },
+                talk: { btn: "talkBtn", card: "talkCard", state: "talkState", on: "■ Gespräch beenden", off: "Gespräch starten" } };
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, mode = null;          // mode: "single" | "read" | null
 let readBuffer = "", silenceTimer = null, wakeLock = null;
@@ -534,12 +721,13 @@ function startListening(m) {
   stopListening();
   mode = m;
   if (!VOICE[m]) $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
-  else $(VOICE[m].card).scrollIntoView({ behavior: "smooth", block: "start" });
-  $("micBtn").textContent = m === "single" ? "■ Stopp" : "🎤 Sprechen";
-  $("readBtn").textContent = m === "read" ? "■ Lesemodus beenden" : "📖 Lesemodus";
+  else { showView(m === "talk" ? "buch" : "ueben"); $(VOICE[m].card).scrollIntoView({ behavior: "smooth", block: "start" }); }
+  $("micBtn").textContent = m === "single" ? "■ Stopp" : "🎤 Einmal sprechen";
+  $("readLabel").textContent = m === "read" ? "Lesemodus beenden" : "Lesemodus starten";
   for (const [k, v] of Object.entries(VOICE)) { $(v.btn).textContent = m === k ? v.on : v.off; $(v.btn).classList.toggle("on", m === k); }
   $("readHint").hidden = !!VOICE[m]; $("readExtra").hidden = m !== "read"; $("dimBtn").hidden = m === "single"; $("pauseText").textContent = cfg().pause;
-  $("entryCard").classList.toggle("read-mode", m === "read");
+  $("heroCard").classList.toggle("read-mode", m === "read");
+  if (m === "single") $("entryCard").open = true;
   if (engine === "gemini") {
     if (m === "train") trainStart();
     if (m === "talk") talkStart();
@@ -559,6 +747,7 @@ function startListening(m) {
 
 function stopListening(keepState) {
   const wasRead = mode === "read", wasTrain = mode === "train", wasTalk = mode === "talk";
+  if (wasTrain || wasTalk) { try { ttsSrc && ttsSrc.stop(); } catch {} }
   if (engine === "gemini" && seg) finishSegment(true);   // angefangenen Satz noch auswerten
   if (wasTrain) trainEnd();
   if (wasTalk) talkEnd();
@@ -573,13 +762,14 @@ function stopListening(keepState) {
   }
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $("micBtn").classList.remove("on"); $("readBtn").classList.remove("on");
-  $("micBtn").textContent = "🎤 Sprechen"; $("readBtn").textContent = "📖 Lesemodus";
+  $("micBtn").textContent = "🎤 Einmal sprechen"; $("readLabel").textContent = "Lesemodus starten";
   for (const v of Object.values(VOICE)) { $(v.btn).textContent = v.off; $(v.btn).classList.remove("on"); }
-  $("readHint").hidden = true; $("entryCard").classList.remove("read-mode"); $("interim").textContent = "";
+  $("readHint").hidden = true; $("heroCard").classList.remove("read-mode"); $("interim").textContent = "";
   $("dimBtn").hidden = true; undim();
   if (keepState !== true) micState("");
 }
 
+$("talkShortcutBtn").onclick = () => { showView("buch"); if (book && $("bookPage").value.trim() && mode !== "talk") startListening("talk"); };
 $("talkBtn").onclick = () => mode === "talk" ? stopListening() : startListening("talk");
 $("trainBtn").onclick = () => mode === "train" ? stopListening() : startListening("train");
 $("micBtn").onclick = () => mode === "single" ? stopListening() : startListening("single");
@@ -594,14 +784,17 @@ document.addEventListener("visibilitychange", async () => {
 function openSettings() {
   const c = cfg(); $("sRepo").value = c.repo; $("sToken").value = c.token; $("sLang").value = c.lang;
   $("sGemini").value = c.gemini; $("sSpeak").checked = c.speak; $("sPause").value = String(c.pause); $("sEngine").value = c.engine;
+  $("sNatural").checked = c.natural;
+  $("sModels").textContent = `Schnell: ${c.model} · Gründlich: ${LS.get("geminiStrongModel", "gemini-2.5-flash")} – die App wechselt automatisch auf neuere stabile Versionen.`;
   $("sStatus").textContent = ""; $("settings").showModal();
 }
-$("openSettings").onclick = openSettings; $("setupBtn").onclick = openSettings;
+$("openSettings").onclick = openSettings; $("openSettings2").onclick = openSettings; $("setupBtn").onclick = openSettings;
 $("settings").addEventListener("click", e => { if (e.target === $("settings")) $("settings").close(); });
 function storeSettings() {
   LS.set("repo", $("sRepo").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, ""));
   LS.set("token", $("sToken").value.trim()); LS.set("lang", $("sLang").value);
   LS.set("gemini", $("sGemini").value.trim()); LS.set("speak", $("sSpeak").checked); LS.set("pause", Number($("sPause").value)); LS.set("engine", $("sEngine").value);
+  LS.set("natural", $("sNatural").checked);
 }
 $("sSave").onclick = () => { storeSettings(); $("settings").close(); items.forEach(i => { if (i.status === "err") i.status = "wait"; }); saveItems(); flush(); };
 $("sTest").onclick = async () => {
@@ -644,6 +837,27 @@ Return JSON: "wort" = the English word or phrase in base form; "uebersetzung" = 
   return geminiJson(body, 10000);
 }
 
+// Einmal am Tag: neueste STABILE Flash-/Flash-Lite-Version suchen (keine Vorschau-Modelle).
+function modelVersion(name, lite) {
+  const m = name.match(lite ? /^gemini-(\d+(?:\.\d+)?)-flash-lite$/ : /^gemini-(\d+(?:\.\d+)?)-flash$/);
+  return m ? parseFloat(m[1]) : 0;
+}
+async function upgradeModels(force) {
+  const c = cfg();
+  if (!c.gemini || (!force && LS.get("modelCheck", "") === new Date().toDateString())) return;
+  try {
+    const r = await fetch(`${GEM}/models?pageSize=200`, { headers: { "x-goog-api-key": c.gemini } });
+    if (!r.ok) return;
+    const names = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+      .map(m => m.name.replace("models/", ""));
+    for (const [key, lite, def] of [["geminiModel", true, "gemini-2.5-flash-lite"], ["geminiStrongModel", false, "gemini-2.5-flash"]]) {
+      const best = names.filter(n => modelVersion(n, lite)).sort((x, y) => modelVersion(y, lite) - modelVersion(x, lite))[0];
+      if (best && modelVersion(best, lite) > modelVersion(LS.get(key, def), lite)) LS.set(key, best);
+    }
+    LS.set("modelCheck", new Date().toDateString());
+  } catch {}
+}
+
 async function geminiJson(body, timeoutMs, strong) {
   const c = cfg();
   const lsKey = strong ? "geminiStrongModel" : "geminiModel";
@@ -660,6 +874,8 @@ async function geminiJson(body, timeoutMs, strong) {
       LS.set(lsKey, names[0]);
       r = await geminiCall(names[0], body, ctrl.signal);
     }
+    if (r.status === 429 && strong) r = await geminiCall(c.model, body, ctrl.signal);   // Tageslimit: schnelles Modell nehmen
+    if (r.status === 429) throw new Error("Gemini-Tageslimit erreicht – später nochmal");
     if (r.status === 400 || r.status === 403) throw new Error("Gemini-Schlüssel ungültig");
     if (!r.ok) throw new Error("Gemini HTTP " + r.status);
     const j = await r.json();
@@ -688,7 +904,59 @@ function say(word, translation) {
 }
 function sayText(text) { try { speakParts([[text, "de-DE"]]); } catch { speaking = false; } }
 
-function speakParts(parts, then) {
+// Natürliche Stimme: Gemini-Sprachausgabe (PCM 24 kHz), nur für längere Sätze (Training/Buchgespräch).
+let ttsCtx = null, ttsSrc = null;
+async function geminiSpeech(text, signal) {
+  const models = [LS.get("ttsModel", "gemini-2.5-flash-preview-tts")];
+  let r = await fetch(`${GEM}/models/${models[0]}:generateContent`, {
+    method: "POST", signal, headers: { "Content-Type": "application/json", "x-goog-api-key": cfg().gemini },
+    body: JSON.stringify({ contents: [{ parts: [{ text }] }],
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: LS.get("ttsVoice", "Kore") } } } } }) });
+  if (r.status === 404) {          // Modellname geändert: aktuelles TTS-Modell suchen und merken
+    const lr = await fetch(`${GEM}/models?pageSize=200`, { headers: { "x-goog-api-key": cfg().gemini }, signal });
+    const n = ((await lr.json()).models || []).map(m => m.name.replace("models/", "")).filter(n => /flash.*tts/.test(n)).sort().reverse()[0];
+    if (!n || n === models[0]) throw new Error("kein TTS-Modell");
+    LS.set("ttsModel", n); return geminiSpeech(text, signal);
+  }
+  if (!r.ok) throw new Error("TTS HTTP " + r.status);
+  const j = await r.json();
+  const b64 = j.candidates[0].content.parts.find(p => p.inlineData).inlineData.data;
+  const bin = atob(b64), pcm = new Int16Array(bin.length >> 1);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = (bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) << 16 >> 16;
+  return pcm;
+}
+function playPcm(pcm) {
+  return new Promise(res => {
+    ttsCtx = ttsCtx || new (window.AudioContext || window.webkitAudioContext)();
+    ttsCtx.resume();
+    const buf = ttsCtx.createBuffer(1, pcm.length, 24000), ch = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+    ttsSrc = ttsCtx.createBufferSource(); ttsSrc.buffer = buf; ttsSrc.connect(ttsCtx.destination);
+    ttsSrc.onended = res; ttsSrc.start();
+  });
+}
+function stopSpeech() {
+  try { ttsSrc && ttsSrc.stop(); } catch {}
+  try { speechSynthesis.cancel(); } catch {}
+}
+function speakNatural(parts, then) {
+  const text = parts.filter(p => p[0]).map(p => p[0]).join(" … ");
+  let called = false;
+  const finish = () => { if (!called) { called = true; speaking = false; setTimeout(resumeRec, 300); if (then) setTimeout(then, 300); } };
+  speaking = true; seg = null;
+  try { rec && rec.stop(); } catch {}
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 9000);
+  geminiSpeech(text, ctrl.signal).then(pcm => {
+    clearTimeout(timer);
+    setTimeout(finish, pcm.length / 24 + 4000);      // Sicherheitsnetz
+    return playPcm(pcm).then(finish);
+  }).catch(() => { clearTimeout(timer); speakParts(parts, then, true); });   // Ersatz: Handy-Stimme
+}
+
+function speakParts(parts, then, noNatural) {
+  const c = cfg();
+  if (!noNatural && c.natural && c.gemini && (mode === "train" || mode === "talk") &&
+      parts.reduce((n, p) => n + (p[0] || "").length, 0) > 25) return speakNatural(parts, then);
   if (!("speechSynthesis" in window)) { if (then) then(); return; }
   let called = false;
   const finish = () => { if (!called) { called = true; if (then) setTimeout(then, 300); } };
@@ -1048,20 +1316,53 @@ function parsePageNumbers(raw) {
 }
 
 // Textstelle, bis zu der gelesen wurde (Ende der angegebenen Seite)
+// Seitenzahl vergleichbar machen („025“ → „25“, „XII“ → „xii“)
+const normPage = p => String(p ?? "").trim().toLowerCase().replace(/^(page|seite|s\.)\s*/, "").replace(/^0+(?=\d)/, "");
+// Scan (leaf) zu einer Buchseite – fehlt die Seite in der Liste (das Archiv erkennt nicht jede Seitenzahl),
+// wird zwischen den nächsten erkannten Seiten interpoliert
+function pnLeaf(pn, page) {
+  const p = normPage(page);
+  const hit = pn.pages.filter(x => normPage(x.page) === p);
+  if (hit.length) return { leaf: Math.max(...hit.map(x => x.leaf)), exact: true };
+  if (!/^\d+$/.test(p)) return null;
+  const n = +p, nums = pn.pages.filter(x => /^\d+$/.test(normPage(x.page))).map(x => ({ page: +normPage(x.page), leaf: x.leaf }));
+  const lo = nums.filter(x => x.page < n).sort((a, b) => b.page - a.page)[0], hi = nums.filter(x => x.page > n).sort((a, b) => a.page - b.page)[0];
+  if (lo && hi) return { leaf: Math.round(lo.leaf + (n - lo.page) * (hi.leaf - lo.leaf) / (hi.page - lo.page)), exact: false };
+  if (lo) return { leaf: lo.leaf + (n - lo.page), exact: false };
+  if (hi) return { leaf: Math.max(1, hi.leaf - (hi.page - n)), exact: false };
+  return null;
+}
+// Textstelle, an der eine Seite beginnt – aus den Seitenmarken des E-Books (fehlende Marken: interpolieren)
+function markStart(book, page) {
+  const p = normPage(page), m = book.marks.find(x => normPage(x.page) === p);
+  if (m) return { off: m.off, exact: true };
+  if (!/^\d+$/.test(p)) return null;
+  const n = +p, nums = book.marks.filter(x => /^\d+$/.test(normPage(x.page))).map(x => ({ page: +normPage(x.page), off: x.off }));
+  const lo = nums.filter(x => x.page < n).sort((a, b) => b.page - a.page)[0], hi = nums.filter(x => x.page > n).sort((a, b) => a.page - b.page)[0];
+  if (lo && hi) return { off: Math.round(lo.off + (n - lo.page) * (hi.off - lo.off) / (hi.page - lo.page)), exact: false };
+  return null;
+}
+
+// Textstelle, bis zu der gelesen wurde (Ende der angegebenen Seite)
 function bookCut(book, page) {
-  const p = String(page || "").trim(), len = book.text.length;
+  const p = normPage(page), len = book.text.length;
   if (!p) return { off: 0, how: "" };
-  let off = null, how = "";
-  const mi = book.marks.findIndex(m => m.page === p);
-  if (mi >= 0) { off = mi + 1 < book.marks.length ? book.marks[mi + 1].off : len; how = "genau (Seitenmarken im E-Book)"; }
-  else if (book.pn) {
-    const e = book.pn.pages.filter(x => x.page === p);
-    if (e.length) {
+  let off = null, how = "", exact = false;
+  if (book.marks.length) {
+    const next = /^\d+$/.test(p) ? markStart(book, String(+p + 1)) : null;
+    const nums = book.marks.map(m => +normPage(m.page)).filter(Boolean);
+    if (next) { off = next.off; exact = next.exact && !!markStart(book, p)?.exact; }
+    else if (book.marks.some(m => normPage(m.page) === p) && /^\d+$/.test(p) && +p >= Math.max(...nums)) { off = len; exact = true; }
+    if (off !== null) how = exact ? "genau (Seitenmarken im E-Book)" : "fast genau (zwischen Seitenmarken)";
+  }
+  if (off === null && book.pn) {
+    const e = pnLeaf(book.pn, p);
+    if (e) {
       // Titelei vor der ersten nummerierten Seite zählt nicht mit (Umschlag/Titelseiten haben kaum Text),
       // dazu die von Hand eingestellte Korrektur in Seiten
       const first = Math.min(...book.pn.pages.filter(x => x.page).map(x => x.leaf));
       const total = book.pn.leaves - first + 1, korr = LS.get("buchKorr", {})[book.title] || 0;
-      off = Math.round(len * (Math.max(...e.map(x => x.leaf)) - first + 1 + korr) / total);
+      off = Math.round(len * (e.leaf - first + 1 + korr) / total);
       off = Math.max(0, Math.min(len, off)); how = "ungefähr (aus den Seitenzahlen)";
     }
   }
@@ -1072,11 +1373,11 @@ function bookCut(book, page) {
     how = "geschätzt";
   }
   if (off === null) return { off: 0, how: "Seite nicht gefunden" };
-  if (mi < 0) {                                  // geschätzte Stelle: bis zum Satzende auffüllen
+  if (!exact) {                                  // geschätzte Stelle: bis zum Satzende auffüllen
     const end = book.text.slice(off, off + 600).search(/[.!?…]["”’)]?\s/);
     if (end >= 0) off += end + 1;
   }
-  return { off: Math.min(off, len), how };
+  return { off: Math.min(off, len), how, exact };
 }
 
 let book = null;
@@ -1097,6 +1398,7 @@ function bookPageText(b, page) {
   let start = 0;
   if (/^\d+$/.test(page) && +page > 1) start = bookCut(b, String(+page - 1)).off;
   if (!start || start >= end.off || end.off - start > 6000) start = Math.max(0, end.off - 2500);
+  if (b.marks.length && /^\d+$/.test(page)) { const ms = markStart(b, page); if (ms && ms.off < end.off) start = ms.off; }
   return { text: b.text.slice(start, end.off).trim(), how: end.how };
 }
 // ---- Originalseite als Bild (Internet Archive, IIIF): Scan-Nummer aus page_numbers.json → Bild-Adresse aus dem Manifest
@@ -1124,7 +1426,7 @@ async function iaLeaves(id) {
 let pageImgToken = 0;
 async function showPageImage(page) {
   const box = $("pageImgBox"), note = $("pageImgNote"), id = book && book.ia;
-  const leaves = id && book.pn ? book.pn.pages.filter(x => x.page === page).map(x => x.leaf) : [];
+  const found = id && book.pn ? pnLeaf(book.pn, page) : null, leaves = found ? [found.leaf] : [];
   box.hidden = !id;
   if (!id) return;
   const token = ++pageImgToken;
@@ -1138,7 +1440,7 @@ async function showPageImage(page) {
     if (!svc) throw new Error("Scan nicht gefunden");
     const img = $("pageImg");
     img.hidden = false;
-    img.onload = () => { if (token === pageImgToken) note.textContent = "Originalseite – antippen für volle Größe."; };
+    img.onload = () => { if (token === pageImgToken) note.textContent = "Originalseite" + (found.exact ? "" : " (Seitenzahl im Archiv nicht erkannt – Scan geschätzt)") + " – antippen für volle Größe."; };
     img.onerror = () => { if (token === pageImgToken) { img.hidden = true; note.textContent = "Seitenbild nicht verfügbar – ist das Buch bei archive.org frei zugänglich (ohne Ausleihe)?"; } };
     img.src = svc + "/full/900,/0/default.jpg";
     $("pageImgLink").href = svc + "/full/max/0/default.jpg";
@@ -1155,11 +1457,12 @@ $("iaUrl").addEventListener("change", async () => {
 function bookShowPage() {
   const page = $("bookPage").value.trim(), view = $("pageView");
   const pt = book && page ? bookPageText(book, page) : null;
-  view.hidden = !pt;
+  view.hidden = !pt; $("pageEmpty").hidden = !!pt; $("pageCardNo").textContent = pt ? page : "";
   if (!pt) { $("pageImgBox").hidden = true; return; }
   showPageImage(page);
-  const exact = pt.how.startsWith("genau");
-  $("pageViewHead").textContent = `Seite ${page}` + (exact ? "" : " (ungefähr) – passt der Text nicht zu deinem Buch, mit den Knöpfen verschieben:");
+  const exact = !pt.how.startsWith("ungefähr") && !pt.how.startsWith("geschätzt");
+  $("pageViewHead").textContent = exact ? "" : "Ungefähre Stelle – passt der Text nicht zu deinem Buch, mit den Knöpfen verschieben:";
+  $("pageViewHead").hidden = exact;
   $("pageAdjust").hidden = exact || !book.pn;
   $("pageViewText").textContent = pt.text;
   $("pageViewText").scrollTop = $("pageViewText").scrollHeight;     // Seitenende = Stelle, bis zu der die KI das Buch kennt
@@ -1169,13 +1472,12 @@ function bookShowCut() {
   const hasPn = !!(book && book.pn);
   $("pnDone").hidden = !hasPn; $("pnField").hidden = hasPn && !pnRedo;
   const info = $("bookInfo");
-  if (!book) { info.textContent = "Lade ein EPUB hoch, um über das Buch zu sprechen."; $("bookSummary").textContent = "Buch einrichten"; return; }
+  $("pageField").hidden = !book;
+  if (!book) { info.textContent = "Noch kein Buch: unten unter „Buch hinzufügen“ ein EPUB hochladen."; $("bookSetup").open = true; return; }
   const page = $("bookPage").value.trim(), c = bookCut(book, page);
   const pages = book.marks.length ? `${book.marks.length} Seitenmarken im E-Book` : book.pn ? `Seitenzahlen für ${book.pn.pages.filter(x => x.page).length} Seiten` : "keine Seitenzahlen";
-  $("bookSummary").textContent = `📖 ${book.title}` + (page ? ` · bis S. ${page}` : "");
   if (!page) { info.textContent = `${book.title}: ${Math.round(book.text.length / 1000)} 000 Zeichen, ${pages}. Trag ein, bis zu welcher Seite du gelesen hast.`; return; }
-  const tail = book.text.slice(Math.max(0, c.off - 160), c.off).replace(/\s+/g, " ").trim();
-  info.textContent = `${pages}. Die KI kennt das Buch bis hierhin (${c.how}): „…${tail}“ – stimmt das nicht ganz, die Seitenzahl um 1 ändern.`;
+  info.textContent = `${pages} · Stelle: ${c.how}. Die KI kennt das Buch bis zum Ende dieser Seite.`;
 }
 function bookAdjust(delta) {             // Korrektur in halben Seiten, gilt für das ganze Buch
   if (!book) return;
@@ -1184,6 +1486,13 @@ function bookAdjust(delta) {             // Korrektur in halben Seiten, gilt fü
   bookShowCut();
   clearTimeout(pageSyncTimer); pageSyncTimer = setTimeout(() => syncPages().catch(() => {}), 2500);
 }
+function stepPage(d) {
+  const v = $("bookPage").value.trim();
+  if (!/^\d+$/.test(v)) { if (!v && d > 0) $("bookPage").value = "1"; else return; }
+  else $("bookPage").value = String(Math.max(1, +v + d));
+  $("bookPage").dispatchEvent(new Event("input"));
+}
+$("pageMinus").onclick = () => stepPage(-1); $("pagePlus").onclick = () => stepPage(1);
 $("pageEarlier").onclick = () => bookAdjust(-0.5);
 $("pageLater").onclick = () => bookAdjust(0.5);
 let pnRedo = false;
@@ -1205,7 +1514,7 @@ $("bookFile").onchange = async () => {
     const old = await idb.get(b.title);
     if (old && old.pn) b.pn = old.pn;                // vorhandene Seitenzahlen behalten
     if (old && old.ia) b.ia = old.ia;
-    await idb.put(b.title, b); await loadBook(b.title);
+    await idb.put(b.title, b); await loadBook(b.title); $("bookSetup").open = !b.pn;
     uploadBook(b);
   } catch (e) { $("bookInfo").textContent = "E-Book konnte nicht gelesen werden: " + e.message; }
   $("bookFile").value = "";
@@ -1223,7 +1532,9 @@ let pageSyncTimer = null;
 const bookFileName = title => "buecher/" + slug(title).slice(0, 60) + ".json";
 async function ghPutFile(path, content, message) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const g = await gh(path); const sha = g.ok ? (await g.json()).sha : undefined;
+    const dir = path.includes("/") ? path.replace(/\/[^/]*$/, "") : "";
+    const g = await gh(dir);                         // Ordnerliste liefert die sha auch für große Dateien
+    const sha = g.ok ? ((await g.json()).find?.(f => f.path === path) || {}).sha : undefined;
     const r = await gh(path, { method: "PUT", body: JSON.stringify({ message, content: b64(content), ...(sha ? { sha } : {}) }) });
     if (r.ok) return (await r.json()).content.sha;
     if (r.status !== 409 && r.status !== 422) throw new Error("GitHub HTTP " + r.status);
@@ -1364,7 +1675,7 @@ The audio is the reader's spoken reply. Return JSON:
       if (last) speakParts([[last.text, cfg().lang]]);
       return;
     }
-    talk.history.push({ wer: "reader", text: r.gehoert }, { wer: "partner", text: r.antwort });
+    talk.history.push({ wer: "reader", text: r.gehoert }, { wer: "partner", text: r.antwort }); markActive();
     const fix = r.fehler ? r.fehler + (r.besser ? " → " + r.besser : "") : "";
     talkShow(r.gehoert, r.antwort, fix);
     const parts = [];
@@ -1396,6 +1707,12 @@ function trainWords() {
   for (const it of items) if (!it.del && it.quick && it.quick.wort && it.quick.uebersetzung)
     words.set(it.quick.wort.toLowerCase(), { wort: it.quick.wort, ue: it.quick.uebersetzung });
   return [...words.values()];
+}
+function trainPreview() {
+  const words = trainWords(), last = LS.get("trainiert", {});
+  words.sort((a, b) => (last[a.wort.toLowerCase()] || 0) - (last[b.wort.toLowerCase()] || 0));
+  $("trainNext").hidden = !words.length;
+  $("trainNextList").replaceChildren(...words.slice(0, 8).map(w => { const c = el("span", w.wort, "chip"); c.title = w.ue; return c; }));
 }
 function trainPick() {
   const words = trainWords(); if (!words.length) return null;
@@ -1503,7 +1820,7 @@ The audio is the learner's spoken answer. Return JSON:
       speakParts([["Zum Beispiel:", "de-DE"], [t.loesung, cfg().lang]], () => trainNext(session));
       return;
     }
-    train.done++; if (r.korrekt && r.wort_benutzt) train.good++;
+    train.done++; if (r.korrekt && r.wort_benutzt) train.good++; markActive();
     const better = (r.besser || "").trim();
     trainShow(t, "„" + r.gehoert + "“", [r.feedback, r.aussprache].filter(Boolean).join(" "), better ? "✓ " + better : "");
     const parts = [[r.feedback, "de-DE"]];
@@ -1541,6 +1858,7 @@ async function rbCheck() {
     const names = await rbList();
     rbLatest = names.length ? names[names.length - 1] : null;
     $("rbBadge").hidden = !rbLatest || LS.get("rbGesehen", "") === rbLatest;
+    $("navDot").hidden = $("rbBadge").hidden;
   } catch {}
 }
 async function rbRaw(path) {
@@ -1549,17 +1867,18 @@ async function rbRaw(path) {
     headers: { Authorization: `Bearer ${c.token}`, Accept: "application/vnd.github.raw+json" } });
 }
 function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
-$("rbBtn").onclick = async () => {
+let rbLoaded = false;
+$("rbBtn").onclick = () => rbLoad();
+async function rbLoad() {
   const body = $("rbBody");
-  if (!body.hidden) { body.hidden = true; return; }
-  body.hidden = false; body.replaceChildren(el("p", "Lade …", "small"));
+  body.replaceChildren(el("p", "Lade …", "small"));
   try {
     const names = await rbList(); rbLatest = names[names.length - 1];
-    if (!rbLatest) { body.replaceChildren(el("p", "Noch kein Rückblick – der erste kommt am Sonntag.", "small")); return; }
+    if (!rbLatest) { body.replaceChildren(el("p", "Noch kein Rückblick – jeden Sonntagmorgen entsteht eine kurze Geschichte mit deinen Wörtern der Woche, zum Lesen und Anhören.", "small")); return; }
     const r = await rbRaw("rueckblick/" + rbLatest);
     if (!r.ok) throw new Error("GitHub HTTP " + r.status);
     const d = await r.json();
-    LS.set("rbGesehen", rbLatest); $("rbBadge").hidden = true;
+    LS.set("rbGesehen", rbLatest); $("rbBadge").hidden = true; $("navDot").hidden = true;
     LS.set("rbSchwer", d.schwer || []);         // für den NotebookLM-Text
     const out = [el("div", `Woche ${d.woche.split("-W")[1]}: ${d.neu.length} ${d.neu.length === 1 ? "neues Wort" : "neue Wörter"} · ${d.wiederholungen} Wiederholungen · ${d.nochmal}× „Nochmal“ · ${d.gesamt} Wörter insgesamt`, "rbstats")];
     if (d.titel) {
@@ -1583,7 +1902,7 @@ $("rbBtn").onclick = async () => {
     list("Neu diese Woche", d.neu);
     body.replaceChildren(...out);
   } catch (e) { body.replaceChildren(el("p", "Rückblick konnte nicht geladen werden: " + e.message, "small")); }
-};
+}
 
 // ------------------------------------------------------------ NotebookLM: Anweisung mit den Wörtern kopieren
 function nlmWords() {
@@ -1627,8 +1946,90 @@ $("nlmBtn").onclick = async () => {
   info.append(pre);
 };
 
+// ------------------------------------------------------------ Bereiche (Lesen · Buch · Üben · Wörter)
+const VIEW_TITLES = { lesen: "Lesen", buch: "Buch", ueben: "Üben", woerter: "Wörter" };
+function showView(v) {
+  if (!VIEW_TITLES[v]) v = "lesen";
+  document.body.dataset.view = v; LS.set("ansicht", v);
+  $("viewTitle").textContent = VIEW_TITLES[v];
+  for (const b of document.querySelectorAll(".nav-btn[data-view]")) b.classList.toggle("on", b.dataset.view === v);
+  if (v === "woerter") renderWords();
+  if (v === "ueben") {
+    if (!rbLoaded && cfg().repo && cfg().token) { rbLoaded = true; rbLoad(); }
+    if (!cfg().repo || !cfg().token) $("rbBody").replaceChildren(el("p", "Für den Rückblick erst in den Einstellungen Repo und Zugangsschlüssel eintragen.", "small"));
+    loadKnown().then(trainPreview, trainPreview);
+    $("talkShortcutText").textContent = book && $("bookPage").value.trim()
+      ? `Sprich auf Englisch über „${book.title}“ bis Seite ${$("bookPage").value.trim()}.` : "Sprich auf Englisch über das, was du gerade liest. Dafür erst unter „Buch“ ein E-Book hinzufügen.";
+  }
+  window.scrollTo({ top: 0 });
+}
+for (const b of document.querySelectorAll(".nav-btn[data-view]")) b.onclick = () => showView(b.dataset.view);
+
+// ------------------------------------------------------------ Statistik: Wörter, diese Woche, Serie
+function markActive() {
+  const d = localIso().slice(0, 10), days = LS.get("aktivTage", []);
+  if (days[days.length - 1] !== d) { days.push(d); LS.set("aktivTage", days.slice(-400)); }
+  renderStats();
+}
+function allWords() {
+  const m = new Map();
+  for (const [w, k] of Object.entries(knownWords)) m.set(w, { wort: w, ue: (k && k.ue) || "", seit: (k && k.seit) || "", anki: true });
+  for (const it of items) {
+    if (it.del) continue;
+    const w = ((it.quick && it.quick.wort) || it.entry.wort || "").trim(); if (!w) continue;
+    const k = w.toLowerCase(), old = m.get(k) || {};
+    m.set(k, { wort: old.wort || w, ue: old.ue || (it.quick && it.quick.uebersetzung) || "", seit: old.seit || it.entry.erstellt.slice(0, 10),
+               anki: !!old.anki, satz: it.entry.satz, quelle: it.entry.quelle });
+  }
+  return [...m.values()].sort((a, b) => (b.seit || "").localeCompare(a.seit || ""));
+}
+function streak() {
+  const days = new Set(LS.get("aktivTage", [])); let n = 0;
+  const d = new Date(); if (!days.has(localIso(d).slice(0, 10))) d.setDate(d.getDate() - 1);   // heute noch nichts: Serie bis gestern zählt
+  while (days.has(localIso(d).slice(0, 10))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function renderStats() {
+  const words = allWords(), weekAgo = localIso(new Date(Date.now() - 7 * 864e5)).slice(0, 10);
+  const week = words.filter(w => w.seit >= weekAgo).length, st = streak();
+  const parts = [[words.length, "Wörter"], [week, "diese Woche"], [st, st === 1 ? "Tag in Folge" : "Tage in Folge"]];
+  $("stats").replaceChildren(...parts.map(([n, t]) => { const e = el("span", "", "stat"); e.append(el("b", String(n)), " " + t); return e; }));
+  $("navStats").replaceChildren(...parts.map(([n, t]) => { const e = el("div"); e.append(el("b", String(n)), " " + t); return e; }), );
+  if (st >= 2) $("navStats").lastChild.textContent = "🔥 " + $("navStats").lastChild.textContent;
+}
+
+// ------------------------------------------------------------ Wortliste
+let wordsFilter = "alle";
+for (const c of document.querySelectorAll("#wordsFilter .chip")) c.onclick = () => {
+  wordsFilter = c.dataset.f;
+  for (const x of document.querySelectorAll("#wordsFilter .chip")) x.classList.toggle("on", x === c);
+  renderWords();
+};
+$("wordsSearch").addEventListener("input", () => renderWords());
+function renderWords() {
+  const q = $("wordsSearch").value.trim().toLowerCase();
+  const since = wordsFilter === "woche" ? 7 : wordsFilter === "monat" ? 31 : 0;
+  const min = since ? localIso(new Date(Date.now() - since * 864e5)).slice(0, 10) : "";
+  const all = allWords();
+  const list = all.filter(w => (!min || w.seit >= min) && (!q || w.wort.toLowerCase().includes(q) || (w.ue || "").toLowerCase().includes(q)));
+  $("wordsCount").textContent = list.length === all.length ? `${all.length}` : `${list.length} von ${all.length}`;
+  $("wordsEmpty").hidden = list.length > 0;
+  $("wordsList").replaceChildren(...list.slice(0, 600).map(w => {
+    const li = document.createElement("li");
+    const t = el("div", "", "wt");
+    const head = el("div"); head.append(el("b", w.wort), document.createTextNode(w.ue ? " – " + w.ue : ""));
+    const meta = el("div", [w.seit ? sinceText(w.seit).replace("seit ", "") : "", w.quelle || "", w.anki ? "in Anki" : "wartet"].filter(Boolean).join(" · "), "wmeta");
+    t.append(head, meta);
+    if (w.satz) { const sz = el("div", "„" + w.satz + "“", "wmeta"); sz.style.fontStyle = "italic"; t.append(sz); }
+    const say = el("button", "🔊", "say-btn"); say.type = "button"; say.setAttribute("aria-label", w.wort + " anhören");
+    say.onclick = () => { try { speakParts([[w.wort, cfg().lang]]); } catch {} };
+    li.append(t, say); return li;
+  }));
+}
+
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-render(); flush(); loadKnown(); rbCheck();
+render(); flush(); loadKnown().then(() => { renderStats(); if (document.body.dataset.view === "woerter") renderWords(); }); rbCheck();
+showView(LS.get("ansicht", "lesen")); renderStats(); upgradeModels();
 </script>
 </body>
 </html>
