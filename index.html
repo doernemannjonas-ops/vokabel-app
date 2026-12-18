@@ -2320,22 +2320,23 @@ const LIVE_UI = { en: { btn: "liveBtn", log: "liveLog", fb: "liveFeedback", off:
                   el: { btn: "grLiveBtn", log: "grLiveLog", fb: "grLiveFeedback", off: "Live-Gespräch starten", lang: "el" } };
 const live = { ws: null, on: false, mic: null, play: null, playEnd: 0, srcs: [], du: "", ki: "", log: [], duEl: null, kiEl: null, ui: LIVE_UI.en };
 const LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-// Live-Modell wählen: bevorzugt "native-audio", sonst neuestes Live-Modell. Modelle, die eine Verbindung mit
+// Live-Modell wählen: das neueste (z. B. Gemini 4 Live vor 3.1 Flash Live vor 2.5 native audio). Modelle, die eine Verbindung mit
 // Fehler abgebrochen haben, werden 3 Tage übersprungen (dann wird ein anderes probiert).
 function liveBadList() { const now = Date.now(); return Object.entries(LS.get("liveBad", {})).filter(([, t]) => now - t < 3 * 864e5).map(([n]) => n); }
 function liveMarkBad(name) { const b = LS.get("liveBad", {}); b[name] = Date.now(); LS.set("liveBad", b); if (LS.get("liveModel", "") === name) LS.set("liveModel", ""); }
 async function liveModel() {
   const bad = liveBadList(), known = LS.get("liveModel", "");
-  if (known && !bad.includes(known)) return known;
+  const today = new Date().toDateString();       // einmal am Tag neu wählen: neue Modelle werden so automatisch genutzt
+  if (known && !bad.includes(known) && LS.get("liveModelCheck", "") === today) return known;
   const r = await fetch(`${GEM}/models?pageSize=200`, { headers: { "x-goog-api-key": cfg().gemini } });
   if (!r.ok) throw new Error(r.status === 400 || r.status === 403 ? "Gemini-Schlüssel ungültig" : "Gemini HTTP " + r.status);
   const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
   const names = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes("bidiGenerateContent"))
-    .map(m => m.name.replace("models/", "")).filter(n => !/transcribe|tts|embed/.test(n))
-    .sort((a, b) => (/native-audio/.test(b) - /native-audio/.test(a)) || (ver(b) - ver(a)) || (a < b ? 1 : -1));
+    .map(m => m.name.replace("models/", "")).filter(n => !/transcribe|tts|embed|translate/.test(n))
+    .sort((a, b) => (ver(b) - ver(a)) || (/preview|exp/.test(a) - /preview|exp/.test(b)) || (a < b ? 1 : -1));
   const pick = names.find(n => !bad.includes(n)) || names[0];
   if (!pick) throw new Error("Für deinen Schlüssel gibt es (noch) kein Live-Modell");
-  LS.set("liveModel", pick); return pick;
+  LS.set("liveModel", pick); LS.set("liveModelCheck", today); return pick;
 }
 function liveBubble(cls, text) {
   const log = $(live.ui.log), b = el("div", text, "bubble " + cls); log.append(b); log.scrollTop = 1e9; return b;
@@ -2376,8 +2377,10 @@ async function liveConnect(ui, system, kick, resume) {
     await Promise.race([Promise.allSettled(live.pend), new Promise(r => setTimeout(r, 5000))]);   // laufende Mitschrift abwarten
     if (!live.on) return;
     const story = live.log.filter(h => h.text).map(h => (h.wer === "reader" ? "LEARNER: " : "YOU: ") + h.text).join("\n");
-    system += `\n\nThe connection dropped. This is the conversation so far:\n${story}\nContinue it naturally from here; do not greet again.`;
-    kick = "(Connection is back.) Please continue our conversation: react briefly to my last message, or ask your next simple question.";
+    if (story) {
+      system += `\n\nThe connection dropped. This is the conversation so far:\n${story}\nContinue it naturally from here; do not greet again.`;
+      kick = "(Connection is back.) Please continue our conversation: react briefly to my last message, or ask your next simple question.";
+    }
   } else {
     if (live.on) liveEnd();
     Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0, userBuf: [], userSpeech: false, pend: [], retries: 0 });
@@ -2385,7 +2388,8 @@ async function liveConnect(ui, system, kick, resume) {
     $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
   }
   live.sys = system; live.kick = kick; live.setupOk = false;
-  const connecting = liveBubble("sys", resume ? "Verbindung kurz weg – verbinde neu …" : "Verbinde …");
+  if (resume && !live.log.length) { const last = $(live.ui.log).lastChild; if (last && last.classList.contains("sys")) last.remove(); }   // altes „Verbinde …“ ersetzen
+  const connecting = liveBubble("sys", !resume || !live.log.length ? "Verbinde …" : "Verbindung kurz weg – verbinde neu …");
   try {
     const model = live.model = await liveModel();
     const ws = live.ws = new WebSocket(`${LIVE_WS}?key=${encodeURIComponent(c.gemini)}`);
@@ -2400,7 +2404,7 @@ async function liveConnect(ui, system, kick, resume) {
       let msg; try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
       if (msg.setupComplete) {
         live.setupOk = true;
-        connecting.textContent = resume ? "Wieder verbunden – weiter geht's." : "Verbunden – sprich einfach los, wenn sie fertig ist.";
+        connecting.textContent = resume && live.log.length ? "Wieder verbunden – weiter geht's." : "Verbunden – sprich einfach los, wenn sie fertig ist.";
         await liveMic();
         liveSend({ clientContent: { turns: [{ role: "user", parts: [{ text: kick }] }], turnComplete: true } });
         markActive();
@@ -2440,8 +2444,13 @@ async function liveConnect(ui, system, kick, resume) {
           liveConnect(live.ui, live.sys, live.kick, live.log.length > 0); return;
         }
         if (/model|not found|not supported/i.test(reason)) liveMarkBad(live.model);     // dieses Modell eine Weile meiden
+        // Schon beim Verbinden abgelehnt (z. B. Modell nicht im kostenlosen Kontingent): nächstes Modell probieren
+        if (!live.setupOk && !/api key|api_key/i.test(reason) && (live.retries || 0) < 3 && ev.code !== 1000) {
+          liveMarkBad(live.model); live.retries = (live.retries || 0) + 1;
+          liveConnect(live.ui, live.sys, live.kick, true); return;
+        }
         // Mitten im Gespräch abgebrochen (z. B. „CONTENT_TYPE_AUDIO … not supported“): automatisch neu verbinden, Gespräch geht weiter
-        if (live.log.length && (live.retries || 0) < 2 && ev.code !== 1000) {
+        if (live.log.length && (live.retries || 0) < 3 && ev.code !== 1000) {
           live.retries = (live.retries || 0) + 1;
           liveConnect(live.ui, live.sys.split("\n\nThe connection dropped.")[0], live.kick, true);
           return;
