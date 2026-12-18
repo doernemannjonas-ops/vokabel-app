@@ -293,6 +293,9 @@
   #settings { width:100%; max-width:100%; margin:auto 0 0; border-radius:14px 14px 0 0; padding:8px 18px calc(20px + env(safe-area-inset-bottom)); }
   #settings::before { content:""; display:block; width:36px; height:5px; border-radius:3px; background:var(--fill); margin:0 auto 12px; }
   @keyframes sheet { from { transform:translateY(100%); } to { transform:none; } }
+  :root[data-theme="dark"] dialog { background:#1c1c1e; box-shadow:0 0 0 .5px rgba(255,255,255,.12), 0 30px 80px rgba(0,0,0,.6); }
+  :root[data-theme="dark"] .settings-grid > div { background:#2c2c2e; }
+  :root[data-theme="dark"] dialog::backdrop { background:rgba(0,0,0,.6); }
   #settings h2 { font-size:22px; letter-spacing:-.02em; }
   .settings-grid > div { background:var(--card); border-radius:16px; padding:16px; margin-bottom:14px; }
   .settings-grid h3 { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 12px; }
@@ -308,7 +311,14 @@
   #dimOverlay p { color:#555; font:15px var(--font); opacity:0; transition:opacity .3s; text-align:center; padding:20px; }
   #dimOverlay p.show { opacity:1; }
   #pageViewText { background:var(--fill2) !important; border:none !important; border-radius:14px !important; font-family:Charter, "Iowan Old Style", Georgia, serif; font-size:17px !important; line-height:1.6 !important; padding:16px 18px !important; }
-  #pageImg { border:none !important; border-radius:12px !important; box-shadow:var(--shadow); }
+  #pageImg { border:none !important; border-radius:12px !important; box-shadow:var(--shadow); cursor:zoom-in; }
+  .img-wait { aspect-ratio:3/4; max-height:calc(100vh - 220px); border-radius:12px; background:linear-gradient(100deg, var(--fill2) 30%, var(--fill) 50%, var(--fill2) 70%) 0 0/300% 100%; animation:shimmer 1.4s linear infinite; }
+  @keyframes shimmer { from { background-position:100% 0; } to { background-position:0 0; } }
+  #imgZoom { width:100vw; height:100vh; max-width:none; max-height:none; margin:0; padding:0; background:transparent; overflow:auto; cursor:zoom-out; animation:fadeIn .25s var(--ease) !important; }
+  #imgZoom::backdrop { background:rgba(0,0,0,.85); backdrop-filter:none; }
+  #imgZoom img { display:block; margin:24px auto; max-width:min(96vw, 1100px); width:100%; height:auto; background:#fff; border-radius:6px; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  #imgZoom .zclose { position:fixed; top:14px; right:16px; width:40px; height:40px; border-radius:50%; border:none; background:rgba(255,255,255,.16); color:#fff; font-size:22px; line-height:1; cursor:pointer; }
+  #imgZoom .znote { position:fixed; bottom:14px; left:0; right:0; text-align:center; color:rgba(255,255,255,.7); font-size:13px; pointer-events:none; }
 
   /* ---------- Desktop: Seitenleiste wie in einer Mac-App, mehrere Spalten */
   @media (min-width: 900px) {
@@ -330,7 +340,7 @@
     .nav .nav-stats { display:block; margin-top:auto; padding:12px; font-size:13px; color:var(--muted); line-height:1.75; }
     .nav .nav-settings { display:flex; }
     .nav-stats b { color:var(--text); }
-    main { max-width:1400px; width:100%; padding:0 40px 48px; margin:0; }
+    main { max-width:1400px; width:100%; padding:0 40px 48px; margin:0 auto; }
     .topbar { margin:0 -40px 14px; padding:30px 40px 14px; }
     .topbar.scrolled { padding-top:14px; padding-bottom:12px; }
     #openSettings2, .topbar .stats { display:none; }
@@ -505,7 +515,7 @@
           <button class="secondary" id="pageLater" type="button">Text zu früh ▶</button>
         </div>
         <div id="pageImgBox" hidden style="margin-top:6px">
-          <a id="pageImgLink" target="_blank" rel="noopener"><img id="pageImg" alt="Buchseite" style="width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;min-height:120px"></a>
+          <div id="pageImgWait" class="img-wait" hidden></div><img id="pageImg" alt="Buchseite" hidden style="width:100%;border:1px solid var(--line);border-radius:8px;background:#fff">
           <div class="small" id="pageImgNote"></div>
         </div>
         <div id="pageViewText" style="max-height:45vh;overflow:auto;white-space:pre-wrap;font-size:15px;line-height:1.5;padding:10px 12px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg)"></div>
@@ -601,6 +611,7 @@
   </section>
 </main>
 </div>
+<dialog id="imgZoom" aria-label="Originalseite groß"><button class="zclose" type="button" aria-label="Schließen">×</button><img alt="Originalseite"><div class="znote" id="imgZoomNote"></div></dialog>
 <div id="dimOverlay" hidden><p id="dimHint">Zweimal tippen zum Aufwecken</p></div>
 
 <dialog id="settings">
@@ -1677,6 +1688,8 @@ function iaId(url) {
   return m ? decodeURIComponent(m[1]) : "";
 }
 async function iaLeaves(id) {
+  const cached = LS.get("iaMap:" + id, null);
+  if (cached && !iaManifests[id]) iaManifests[id] = Promise.resolve(cached);
   if (!iaManifests[id]) iaManifests[id] = (async () => {
     const r = await fetch(`https://iiif.archive.org/iiif/3/${encodeURIComponent(id)}/manifest.json`);
     if (!r.ok) throw new Error("Archiv antwortet mit HTTP " + r.status);
@@ -1688,6 +1701,7 @@ async function iaLeaves(id) {
       if (m) map[+m[1]] = svc.replace(/\/full\/.*$/, "");
     }
     if (!Object.keys(map).length) throw new Error("keine Seitenbilder gefunden");
+    try { LS.set("iaMap:" + id, map); } catch {}
     return map;
   })().catch(e => { delete iaManifests[id]; throw e; });
   return iaManifests[id];
@@ -1698,27 +1712,45 @@ async function showPageImage(page) {
   let found = id && book.pn ? pnLeaf(book.pn, page) : null;
   box.hidden = !id;
   if (!id) return;
-  const token = ++pageImgToken;
+  const token = ++pageImgToken, img = $("pageImg");
   note.textContent = "Lade Seitenbild …";
+  img.hidden = true; $("pageImgWait").hidden = false;
+  const fail = msg => { if (token !== pageImgToken) return; img.hidden = true; $("pageImgWait").hidden = true; note.textContent = msg; };
   try {
     const map = await iaLeaves(id);
     if (token !== pageImgToken) return;
     if (!found) {      // Archiv hat keine Seitenzahlen erkannt: Lage der Seite im E-Book auf die Scans übertragen
       const total = Math.max(...Object.keys(map).map(Number)), st = book.marks.length ? markStart(book, page) : null;
       const off = st ? st.off : bookCut(book, page).off;
-      if (!off && !st) { $("pageImg").hidden = true; note.textContent = `Seite ${page} lässt sich keinem Scan zuordnen.`; return; }
+      if (!off && !st) { fail(`Seite ${page} lässt sich keinem Scan zuordnen.`); return; }
       found = { leaf: Math.min(total, Math.max(1, 1 + Math.round(off / book.text.length * (total - 1)))), exact: false };
     }
     const svc = map[found.leaf];
     if (!svc) throw new Error("Scan nicht gefunden");
-    const img = $("pageImg");
-    img.hidden = false;
-    img.onload = () => { if (token === pageImgToken) note.textContent = "Originalseite" + (found.exact ? "" : " (Scan geschätzt – kann eine Seite daneben liegen)") + " – antippen für volle Größe."; };
-    img.onerror = () => { if (token === pageImgToken) { img.hidden = true; note.textContent = "Seitenbild nicht verfügbar – ist das Buch bei archive.org frei zugänglich (ohne Ausleihe)?"; } };
+    let tries = 0;
+    img.onload = () => { if (token !== pageImgToken) return; img.hidden = false; $("pageImgWait").hidden = true;
+      note.textContent = "Originalseite" + (found.exact ? "" : " (Scan geschätzt – kann eine Seite daneben liegen)") + " – antippen zum Vergrößern."
+      if (innerWidth >= 900) new Image().src = svc + "/full/1800,/0/default.jpg"; };   // Vergrößerung vorladen (Desktop)
+    img.onerror = () => { if (token !== pageImgToken) return;
+      if (++tries <= 1) { setTimeout(() => { if (token === pageImgToken) img.src = svc + "/full/900,/0/default.jpg?r=1"; }, 1500); return; }   // archive.org stockt manchmal: einmal neu versuchen
+      fail("Seitenbild nicht verfügbar – ist das Buch bei archive.org frei zugänglich (ohne Ausleihe)?"); };
+    img.dataset.svc = svc; img.dataset.note = found.exact ? "" : "Scan geschätzt – kann eine Seite daneben liegen";
     img.src = svc + "/full/900,/0/default.jpg";
-    $("pageImgLink").href = svc + "/full/max/0/default.jpg";
-  } catch (e) { if (token === pageImgToken) { $("pageImg").hidden = true; note.textContent = "Seitenbild nicht verfügbar: " + e.message; } }
+  } catch (e) { fail("Seitenbild nicht verfügbar: " + e.message); }
 }
+// Vergrößern in der App (statt neuer Tab mit dem riesigen Original, das ewig lädt)
+$("pageImg").onclick = () => {
+  const img = $("pageImg"), z = $("imgZoom"), big = z.querySelector("img");
+  if (!img.dataset.svc) return;
+  big.src = img.src;                                        // sofort das schon geladene Bild …
+  const hi = new Image(), svc = img.dataset.svc;            // … dann die scharfe Fassung nachladen
+  $("imgZoomNote").textContent = "Lade schärfere Fassung …";
+  hi.onload = () => { if (z.open && img.dataset.svc === svc) { big.src = hi.src; $("imgZoomNote").textContent = img.dataset.note; } };
+  hi.onerror = () => { $("imgZoomNote").textContent = img.dataset.note; };
+  hi.src = svc + "/full/1800,/0/default.jpg";
+  z.showModal(); z.scrollTop = 0;
+};
+$("imgZoom").onclick = () => $("imgZoom").close();
 $("iaUrl").addEventListener("change", async () => {
   if (!book) return;
   const raw = $("iaUrl").value.trim(), id = iaId(raw);
