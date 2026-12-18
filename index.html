@@ -146,7 +146,8 @@
         <label for="bookFile">E-Book hochladen (EPUB)</label>
         <input type="file" id="bookFile" accept=".epub,application/epub+zip">
       </div>
-      <div class="field">
+      <div class="small" id="pnDone" hidden style="margin-bottom:10px">✓ Seitenzahlen gespeichert – du musst sie nicht erneut einfügen. <a href="#" id="pnRedo">Neu einfügen</a></div>
+      <div class="field" id="pnField">
         <label for="pageJson">Seitenzahlen (optional): Inhalt von <code>…_page_numbers.json</code> hier einfügen</label>
         <textarea id="pageJson" rows="3" placeholder='{"pages":[{"leafNum":1,"pageNumber":"",…'></textarea>
         <button class="secondary" id="pageJsonBtn" type="button" style="margin-top:6px">Seitenzahlen übernehmen</button>
@@ -1102,6 +1103,8 @@ function bookShowPage() {
 }
 function bookShowCut() {
   bookShowPage();
+  const hasPn = !!(book && book.pn);
+  $("pnDone").hidden = !hasPn; $("pnField").hidden = hasPn && !pnRedo;
   const info = $("bookInfo");
   if (!book) { info.textContent = "Lade ein EPUB hoch, um über das Buch zu sprechen."; $("bookSummary").textContent = "Buch einrichten"; return; }
   const page = $("bookPage").value.trim(), c = bookCut(book, page);
@@ -1120,6 +1123,8 @@ function bookAdjust(delta) {             // Korrektur in halben Seiten, gilt fü
 }
 $("pageEarlier").onclick = () => bookAdjust(-0.5);
 $("pageLater").onclick = () => bookAdjust(0.5);
+let pnRedo = false;
+$("pnRedo").onclick = ev => { ev.preventDefault(); pnRedo = true; bookShowCut(); };
 $("bookSel").onchange = () => loadBook($("bookSel").value);
 $("bookPage").addEventListener("input", () => {
   if (!book) return;
@@ -1145,7 +1150,7 @@ $("pageJsonBtn").onclick = async () => {
   if (!book) { $("bookInfo").textContent = "Bitte zuerst das EPUB hochladen."; return; }
   const pn = parsePageNumbers($("pageJson").value);
   if (!pn) { $("bookInfo").textContent = "In dem eingefügten Text wurden keine Seitenzahlen gefunden. Bitte die ganze Datei kopieren (im Browser: Strg+A / „Alles auswählen“)."; return; }
-  book.pn = pn; await idb.put(book.title, book); $("pageJson").value = "";
+  book.pn = pn; await idb.put(book.title, book); $("pageJson").value = ""; pnRedo = false;
   uploadBook(book);
   bookShowCut();
 };
