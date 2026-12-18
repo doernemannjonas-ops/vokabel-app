@@ -156,6 +156,14 @@
         <input id="bookPage" inputmode="numeric" autocomplete="off" placeholder="z. B. 84">
       </div>
       <div class="small" id="bookInfo"></div>
+      <div id="pageView" hidden>
+        <div class="small" id="pageViewHead" style="margin-top:8px;font-weight:600"></div>
+        <div class="row" id="pageAdjust" style="margin-top:6px" hidden>
+          <button class="secondary" id="pageEarlier" type="button">◀ Text zu weit</button>
+          <button class="secondary" id="pageLater" type="button">Text zu früh ▶</button>
+        </div>
+        <div id="pageViewText" style="max-height:45vh;overflow:auto;white-space:pre-wrap;font-size:15px;line-height:1.5;padding:10px 12px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg)"></div>
+      </div>
     </details>
   </div>
 
@@ -1039,7 +1047,14 @@ function bookCut(book, page) {
   if (mi >= 0) { off = mi + 1 < book.marks.length ? book.marks[mi + 1].off : len; how = "genau (Seitenmarken im E-Book)"; }
   else if (book.pn) {
     const e = book.pn.pages.filter(x => x.page === p);
-    if (e.length) { off = Math.round(len * Math.max(...e.map(x => x.leaf)) / book.pn.leaves); how = "ungefähr (aus den Seitenzahlen)"; }
+    if (e.length) {
+      // Titelei vor der ersten nummerierten Seite zählt nicht mit (Umschlag/Titelseiten haben kaum Text),
+      // dazu die von Hand eingestellte Korrektur in Seiten
+      const first = Math.min(...book.pn.pages.filter(x => x.page).map(x => x.leaf));
+      const total = book.pn.leaves - first + 1, korr = LS.get("buchKorr", {})[book.title] || 0;
+      off = Math.round(len * (Math.max(...e.map(x => x.leaf)) - first + 1 + korr) / total);
+      off = Math.max(0, Math.min(len, off)); how = "ungefähr (aus den Seitenzahlen)";
+    }
   }
   if (off === null && /^\d+$/.test(p)) {
     const nums = book.marks.map(m => +m.page).filter(Boolean);
@@ -1065,7 +1080,28 @@ async function loadBook(title) {
   $("bookPage").value = book ? (LS.get("buchSeiten", {})[book.title] || "") : "";
   bookShowCut();
 }
+// Text einer Seite: vom Ende der Vorseite bis zum Ende dieser Seite
+function bookPageText(b, page) {
+  const end = bookCut(b, page);
+  if (!end.how || end.how === "Seite nicht gefunden") return null;
+  let start = 0;
+  if (/^\d+$/.test(page) && +page > 1) start = bookCut(b, String(+page - 1)).off;
+  if (!start || start >= end.off || end.off - start > 6000) start = Math.max(0, end.off - 2500);
+  return { text: b.text.slice(start, end.off).trim(), how: end.how };
+}
+function bookShowPage() {
+  const page = $("bookPage").value.trim(), view = $("pageView");
+  const pt = book && page ? bookPageText(book, page) : null;
+  view.hidden = !pt;
+  if (!pt) return;
+  const exact = pt.how.startsWith("genau");
+  $("pageViewHead").textContent = `Seite ${page}` + (exact ? "" : " (ungefähr) – passt der Text nicht zu deinem Buch, mit den Knöpfen verschieben:");
+  $("pageAdjust").hidden = exact || !book.pn;
+  $("pageViewText").textContent = pt.text;
+  $("pageViewText").scrollTop = $("pageViewText").scrollHeight;     // Seitenende = Stelle, bis zu der die KI das Buch kennt
+}
 function bookShowCut() {
+  bookShowPage();
   const info = $("bookInfo");
   if (!book) { info.textContent = "Lade ein EPUB hoch, um über das Buch zu sprechen."; $("bookSummary").textContent = "Buch einrichten"; return; }
   const page = $("bookPage").value.trim(), c = bookCut(book, page);
@@ -1075,6 +1111,15 @@ function bookShowCut() {
   const tail = book.text.slice(Math.max(0, c.off - 160), c.off).replace(/\s+/g, " ").trim();
   info.textContent = `${pages}. Die KI kennt das Buch bis hierhin (${c.how}): „…${tail}“ – stimmt das nicht ganz, die Seitenzahl um 1 ändern.`;
 }
+function bookAdjust(delta) {             // Korrektur in halben Seiten, gilt für das ganze Buch
+  if (!book) return;
+  const korr = LS.get("buchKorr", {}); korr[book.title] = Math.round(((korr[book.title] || 0) + delta) * 2) / 2; LS.set("buchKorr", korr);
+  const zeit = LS.get("buchSeitenZeit", {}); zeit[book.title] = Date.now(); LS.set("buchSeitenZeit", zeit);
+  bookShowCut();
+  clearTimeout(pageSyncTimer); pageSyncTimer = setTimeout(() => syncPages().catch(() => {}), 2500);
+}
+$("pageEarlier").onclick = () => bookAdjust(-0.5);
+$("pageLater").onclick = () => bookAdjust(0.5);
 $("bookSel").onchange = () => loadBook($("bookSel").value);
 $("bookPage").addEventListener("input", () => {
   if (!book) return;
@@ -1132,15 +1177,15 @@ async function syncPages() {
   const path = "buecher/seiten.json";
   const r = await rbRaw(path);
   const remote = r.ok ? await r.json() : {};
-  const local = LS.get("buchSeiten", {}), zeit = LS.get("buchSeitenZeit", {});
+  const local = LS.get("buchSeiten", {}), zeit = LS.get("buchSeitenZeit", {}), korr = LS.get("buchKorr", {});
   let changedLocal = false, changedRemote = false;
   for (const t of new Set([...Object.keys(remote), ...Object.keys(local)])) {
     const rt = remote[t] ? remote[t].t || 0 : -1, lt = local[t] !== undefined ? zeit[t] || 0 : -1;
-    if (rt > lt) { local[t] = remote[t].seite; zeit[t] = rt; changedLocal = true; }
-    else if (lt > rt) { remote[t] = { seite: local[t], t: lt }; changedRemote = true; }
+    if (rt > lt) { local[t] = remote[t].seite; zeit[t] = rt; if (remote[t].korr !== undefined) korr[t] = remote[t].korr; changedLocal = true; }
+    else if (lt > rt) { remote[t] = { seite: local[t] || "", t: lt, korr: korr[t] || 0 }; changedRemote = true; }
   }
   if (changedLocal) {
-    LS.set("buchSeiten", local); LS.set("buchSeitenZeit", zeit);
+    LS.set("buchSeiten", local); LS.set("buchSeitenZeit", zeit); LS.set("buchKorr", korr);
     if (book && document.activeElement !== $("bookPage")) { $("bookPage").value = local[book.title] || ""; bookShowCut(); }
   }
   if (changedRemote) await ghPutFile(path, JSON.stringify(remote, null, 1), "Lesestand");
