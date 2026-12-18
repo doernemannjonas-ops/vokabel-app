@@ -79,6 +79,10 @@
          background:var(--glass); backdrop-filter:saturate(180%) blur(24px); -webkit-backdrop-filter:saturate(180%) blur(24px);
          border-radius:26px; padding:6px; box-shadow:0 0 0 .5px var(--line), 0 10px 30px rgba(0,0,0,.12); }
   .nav .brand, .nav .nav-stats, .nav .nav-settings, .kbd-hint { display:none; }
+  @media (max-width: 899px) {
+    body::after { content:""; position:fixed; left:0; right:0; bottom:0; height:calc(64px + env(safe-area-inset-bottom)); z-index:45; pointer-events:none;
+                  background:linear-gradient(to bottom, color-mix(in srgb, var(--bg) 0%, transparent), var(--bg) 55%); }
+  }
   .nav-btn { position:relative; flex:1; display:flex; flex-direction:column; align-items:center; gap:3px;
              background:none; border:none; color:var(--muted); font:600 11px var(--font); letter-spacing:0; padding:7px 4px 6px; border-radius:20px; cursor:pointer;
              transition:color .25s var(--ease), background .25s var(--ease), transform .2s var(--ease); }
@@ -2351,6 +2355,7 @@ function allWords() {
 }
 function streak() {
   const days = new Set(LS.get("aktivTage", [])); let n = 0;
+  for (const w of allWords()) if (w.seit) days.add(w.seit.slice(0, 10));
   const d = new Date(); if (!days.has(localIso(d).slice(0, 10))) d.setDate(d.getDate() - 1);   // heute noch nichts: Serie bis gestern zählt
   while (days.has(localIso(d).slice(0, 10))) { n++; d.setDate(d.getDate() - 1); }
   return n;
