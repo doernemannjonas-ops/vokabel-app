@@ -2299,14 +2299,20 @@ const LIVE_UI = { en: { btn: "liveBtn", log: "liveLog", fb: "liveFeedback", off:
                   el: { btn: "grLiveBtn", log: "grLiveLog", fb: "grLiveFeedback", off: "Live-Gespräch starten", lang: "el" } };
 const live = { ws: null, on: false, mic: null, play: null, playEnd: 0, srcs: [], du: "", ki: "", log: [], duEl: null, kiEl: null, ui: LIVE_UI.en };
 const LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+// Live-Modell wählen: bevorzugt "native-audio", sonst neuestes Live-Modell. Modelle, die eine Verbindung mit
+// Fehler abgebrochen haben, werden 3 Tage übersprungen (dann wird ein anderes probiert).
+function liveBadList() { const now = Date.now(); return Object.entries(LS.get("liveBad", {})).filter(([, t]) => now - t < 3 * 864e5).map(([n]) => n); }
+function liveMarkBad(name) { const b = LS.get("liveBad", {}); b[name] = Date.now(); LS.set("liveBad", b); if (LS.get("liveModel", "") === name) LS.set("liveModel", ""); }
 async function liveModel() {
-  const known = LS.get("liveModel", "");
-  if (known) return known;
+  const bad = liveBadList(), known = LS.get("liveModel", "");
+  if (known && !bad.includes(known)) return known;
   const r = await fetch(`${GEM}/models?pageSize=200`, { headers: { "x-goog-api-key": cfg().gemini } });
   if (!r.ok) throw new Error(r.status === 400 || r.status === 403 ? "Gemini-Schlüssel ungültig" : "Gemini HTTP " + r.status);
+  const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
   const names = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes("bidiGenerateContent"))
-    .map(m => m.name.replace("models/", ""));
-  const pick = names.filter(n => /native-audio/.test(n)).sort().reverse()[0] || names.filter(n => /flash/.test(n)).sort().reverse()[0];
+    .map(m => m.name.replace("models/", "")).filter(n => !/transcribe|tts|embed/.test(n))
+    .sort((a, b) => (/native-audio/.test(b) - /native-audio/.test(a)) || (ver(b) - ver(a)) || (a < b ? 1 : -1));
+  const pick = names.find(n => !bad.includes(n)) || names[0];
   if (!pick) throw new Error("Für deinen Schlüssel gibt es (noch) kein Live-Modell");
   LS.set("liveModel", pick); return pick;
 }
@@ -2340,15 +2346,27 @@ You are a warm, curious conversation partner in a two-person book club with a Ge
 - Start the conversation yourself with an interesting thought about the most recently read pages and a question.`;
   liveConnect(LIVE_UI.en, system, "Hi! Please start our book conversation.");
 }
-async function liveConnect(ui, system, kick) {
+async function liveConnect(ui, system, kick, resume) {
   const c = cfg();
-  if (live.on) liveEnd();
-  Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0, userBuf: [], userSpeech: false, pend: [] });
-  $(ui.btn).classList.add("on"); $(ui.btn).textContent = "Gespräch beenden";
-  $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
-  liveBubble("sys", "Verbinde …");
+  if (resume) {          // Verbindung neu aufbauen, Gespräch bleibt erhalten
+    liveStopMic(); liveStopPlayback(); liveFlushDu(); liveFlushKi();
+    Object.assign(live, { du: "", ki: "", duEl: null, kiEl: null, playEnd: 0, srcs: [], kiTurn: false, kiLast: 0 });
+    liveUserTurnDone();
+    await Promise.race([Promise.allSettled(live.pend), new Promise(r => setTimeout(r, 5000))]);   // laufende Mitschrift abwarten
+    if (!live.on) return;
+    const story = live.log.filter(h => h.text).map(h => (h.wer === "reader" ? "LEARNER: " : "YOU: ") + h.text).join("\n");
+    system += `\n\nThe connection dropped. This is the conversation so far:\n${story}\nContinue it naturally from here; do not greet again.`;
+    kick = "(Connection is back.) Please continue our conversation: react briefly to my last message, or ask your next simple question.";
+  } else {
+    if (live.on) liveEnd();
+    Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0, userBuf: [], userSpeech: false, pend: [], retries: 0 });
+    $(ui.btn).classList.add("on"); $(ui.btn).textContent = "Gespräch beenden";
+    $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
+  }
+  live.sys = system; live.kick = kick;
+  const connecting = liveBubble("sys", resume ? "Verbindung kurz weg – verbinde neu …" : "Verbinde …");
   try {
-    const model = await liveModel();
+    const model = live.model = await liveModel();
     const ws = live.ws = new WebSocket(`${LIVE_WS}?key=${encodeURIComponent(c.gemini)}`);
     ws.onopen = () => liveSend({ setup: { model: "models/" + model,
       generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: LS.get("ttsVoice", "Kore") } } } },
@@ -2358,7 +2376,7 @@ async function liveConnect(ui, system, kick) {
       if (ws !== live.ws) return;
       let msg; try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
       if (msg.setupComplete) {
-        $(live.ui.log).lastChild.textContent = "Verbunden – sprich einfach los, wenn sie fertig ist.";
+        connecting.textContent = resume ? "Wieder verbunden – weiter geht's." : "Verbunden – sprich einfach los, wenn sie fertig ist.";
         await liveMic();
         liveSend({ clientContent: { turns: [{ role: "user", parts: [{ text: kick }] }], turnComplete: true } });
         markActive();
@@ -2387,8 +2405,15 @@ async function liveConnect(ui, system, kick) {
     ws.onclose = ev => {
       if (ws !== live.ws) return;
       if (live.on) {
-        if (/model|not found|not supported/i.test(ev.reason || "")) LS.set("liveModel", "");   // nächstes Mal neu suchen
-        liveBubble("sys", "Verbindung beendet" + (ev.reason ? ": " + ev.reason : "") + (ev.code === 1008 || ev.code === 1007 ? " – Tipp: nochmal starten, die App sucht dann ein anderes Live-Modell." : ""));
+        const reason = ev.reason || "";
+        if (/model|not found|not supported/i.test(reason)) liveMarkBad(live.model);     // dieses Modell eine Weile meiden
+        // Mitten im Gespräch abgebrochen (z. B. „CONTENT_TYPE_AUDIO … not supported“): automatisch neu verbinden, Gespräch geht weiter
+        if (live.log.length && (live.retries || 0) < 2 && ev.code !== 1000) {
+          live.retries = (live.retries || 0) + 1;
+          liveConnect(live.ui, live.sys.split("\n\nThe connection dropped.")[0], live.kick, true);
+          return;
+        }
+        liveBubble("sys", "Verbindung beendet" + (reason ? ": " + reason : "") + (ev.code === 1008 || ev.code === 1007 ? " – nochmal starten, die App probiert dann ein anderes Live-Modell." : ""));
         liveEnd();
       }
     };
@@ -2415,12 +2440,13 @@ function liveUserTurnDone() {
   const entry = { wer: "reader", text: "" }; live.log.push(entry);
   const bubble = liveBubble("ich", "…");
   const prompt = `Transcribe this short audio exactly as spoken. The speaker is a German beginner speaking Modern Greek (sometimes German or a mix).
-Write Greek words in Greek letters with accents, German words in German. Keep the learner's mistakes; do not correct or complete anything.${lastKi ? `
-They are answering this question from their conversation partner: "${lastKi.text}"` : ""}
+Write Greek words in Greek letters with accents, German words in German. Keep the learner's mistakes and their exact word order;
+do not correct, improve, guess or complete anything. Write only words you actually hear in this audio.${lastKi ? `
+(Only for context – the partner had just said: "${lastKi.text}". Never copy words from it that are not clearly spoken in the audio.)` : ""}
 If there is no understandable speech, return an empty text.`;
   live.pend.push(geminiJson({ contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: pcmWav(chunks, 16000) } }] }],
     generationConfig: { temperature: 0, maxOutputTokens: 300, responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" } }, required: ["text"] } } }, 20000)
+      responseSchema: { type: "OBJECT", properties: { text: { type: "STRING" } }, required: ["text"] } } }, 25000, true)
     .then(r => { entry.text = (r.text || "").trim(); bubble.textContent = entry.text || "(nicht verstanden)"; })
     .catch(() => { bubble.textContent = "(Mitschrift nicht möglich)"; }));
 }
@@ -2438,7 +2464,11 @@ async function liveMic() {
     // Solange die KI spricht, Stille schicken: sonst hört sie über den Lautsprecher sich selbst.
     // Auch in kurzen Lücken zwischen den Audio-Stücken stumm bleiben (sonst hält Gemini Geräusche für eine Unterbrechung).
     const quiet = (live.kiTurn && Date.now() - live.kiLast < 5000) || (live.play && live.play.currentTime < live.playEnd + 0.4);
-    if (!quiet) for (let i = 0; i < n; i++) { const v = inp[Math.floor(i * ratio)]; out[i] = Math.max(-1, Math.min(1, v)) * 32767; }
+    if (!quiet) for (let i = 0; i < n; i++) {       // Mittelwert je Fenster = Tiefpass (sonst verzerren Zischlaute wie s, θ, σ)
+      const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+      let acc = 0; for (let j = a; j < b; j++) acc += inp[j];
+      out[i] = Math.max(-1, Math.min(1, acc / (b - a))) * 32767;
+    }
     if (!quiet && live.ui.lang === "el") {         // eigene Mitschrift (siehe liveUserTurnDone)
       let e = 0; for (let i = 0; i < n; i++) e += out[i] * out[i];
       const loud = Math.sqrt(e / Math.max(1, n)) > 700;
