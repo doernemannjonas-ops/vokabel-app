@@ -73,6 +73,12 @@
   .view.enter .col .card:nth-child(2) { animation-delay:.05s; }
   .view.enter .col .card:nth-child(3) { animation-delay:.1s; }
   .view.enter .col + .col .card { animation-delay:.08s; }
+  .view.from-right .card { animation:slideL .45s var(--ease) both; }
+  .view.from-left .card { animation:slideR .45s var(--ease) both; }
+  @keyframes slideL { from { opacity:0; transform:translateX(42px); } to { opacity:1; transform:none; } }
+  @keyframes slideR { from { opacity:0; transform:translateX(-42px); } to { opacity:1; transform:none; } }
+  .view.dragging { transition:none; }
+  .view.snap { transition:transform .35s var(--spring), opacity .35s var(--ease); }
   @keyframes rise { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
 
   .nav { position:fixed; left:12px; right:12px; bottom:calc(10px + env(safe-area-inset-bottom)); z-index:50; display:flex; justify-content:space-around;
@@ -2302,11 +2308,15 @@ $("liveBtn").onclick = () => live.on ? liveEnd() : liveStart();
 
 // ------------------------------------------------------------ Bereiche (Lesen · Buch · Üben · Wörter)
 const VIEW_TITLES = { lesen: "Lesen", buch: "Buch", ueben: "Üben", woerter: "Wörter" };
-function showView(v) {
+function showView(v, dir) {
   if (!VIEW_TITLES[v]) v = "lesen";
   const changed = document.body.dataset.view !== v;
   document.body.dataset.view = v; LS.set("ansicht", v);
-  if (changed) { const sec = $("view-" + v); sec.classList.remove("enter"); void sec.offsetWidth; sec.classList.add("enter"); }
+  if (changed) {
+    const sec = $("view-" + v), cls = dir > 0 ? "from-right" : dir < 0 ? "from-left" : "enter";
+    sec.style.transform = ""; sec.style.opacity = "";
+    sec.classList.remove("enter", "from-right", "from-left"); void sec.offsetWidth; sec.classList.add(cls);
+  }
   $("viewTitle").textContent = VIEW_TITLES[v];
   for (const b of document.querySelectorAll(".nav-btn[data-view]")) b.classList.toggle("on", b.dataset.view === v);
   if (v === "woerter") renderWords();
@@ -2319,7 +2329,45 @@ function showView(v) {
   }
   window.scrollTo({ top: 0 });
 }
-for (const b of document.querySelectorAll(".nav-btn[data-view]")) b.onclick = () => showView(b.dataset.view);
+const VIEW_ORDER = ["lesen", "buch", "ueben", "woerter"];
+for (const b of document.querySelectorAll(".nav-btn[data-view]")) b.onclick = () =>
+  showView(b.dataset.view, Math.sign(VIEW_ORDER.indexOf(b.dataset.view) - VIEW_ORDER.indexOf(document.body.dataset.view)));
+// Wischen nach links/rechts wechselt am Handy den Bereich
+(function () {
+  const ORDER = ["lesen", "buch", "ueben", "woerter"], EDGE = 28;
+  let t = null;
+  document.addEventListener("touchstart", e => {
+    t = null;
+    if (innerWidth >= 900 || e.touches.length !== 1 || document.querySelector("dialog[open]") || !$("dimOverlay").hidden) return;
+    const x = e.touches[0].clientX, y = e.touches[0].clientY;
+    if (x < EDGE || x > innerWidth - EDGE) return;                       // Android-Zurück-Geste am Rand
+    if (e.target.closest("input, textarea, select, audio, .nav, [contenteditable], .no-swipe")) return;
+    t = { x, y, t0: Date.now(), dx: 0, dy: 0, horiz: null, view: $("view-" + document.body.dataset.view) };
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!t) return;
+    t.dx = e.touches[0].clientX - t.x; t.dy = e.touches[0].clientY - t.y;
+    if (t.horiz === null && Math.hypot(t.dx, t.dy) > 12) t.horiz = Math.abs(t.dx) > Math.abs(t.dy) * 1.5;
+    if (t.horiz && !String(getSelection())) {                             // Seite folgt dem Finger ein Stück
+      t.view.classList.add("dragging"); t.view.classList.remove("snap");
+      t.view.style.transform = `translateX(${t.dx * 0.35}px)`; t.view.style.opacity = String(1 - Math.min(Math.abs(t.dx) / innerWidth, 0.5) * 0.6);
+    }
+  }, { passive: true });
+  document.addEventListener("touchend", () => {
+    if (!t) return;
+    const { dx, dy, horiz, view } = t, fast = Date.now() - t.t0 < 600; t = null;
+    view.classList.remove("dragging");
+    const i = ORDER.indexOf(document.body.dataset.view), next = i + (dx < 0 ? 1 : -1);
+    if (horiz && Math.abs(dx) > (fast ? 60 : innerWidth * 0.3) && Math.abs(dx) > Math.abs(dy) * 1.5 && next >= 0 && next < ORDER.length && !String(getSelection())) {
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+      showView(ORDER[next], dx < 0 ? 1 : -1);
+    } else {                                                              // zurückfedern
+      view.classList.add("snap"); view.style.transform = ""; view.style.opacity = "";
+      setTimeout(() => view.classList.remove("snap"), 400);
+    }
+  }, { passive: true });
+  document.addEventListener("touchcancel", () => { if (t) { t.view.classList.remove("dragging"); t.view.style.transform = ""; t.view.style.opacity = ""; t = null; } }, { passive: true });
+})();
 // Bewegung & Gefühl: Titelleiste wird beim Scrollen zu Glas, Karten gleiten herein, kurzer Tipp-Impuls (Android)
 addEventListener("scroll", () => document.querySelector(".topbar").classList.toggle("scrolled", scrollY > 8), { passive: true });
 document.addEventListener("pointerdown", e => {
