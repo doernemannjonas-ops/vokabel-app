@@ -127,6 +127,18 @@
     <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt. Danach „more“ sagen für eine kurze Erklärung.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
   </div>
 
+  <div class="card" id="trainCard">
+    <button class="secondary mic" id="trainBtn" type="button" style="width:100%">🗣 Sprech-Training</button>
+    <p class="hint" id="trainHint">Die App gibt dir kleine Aufgaben mit deinen Wörtern, du antwortest laut auf Englisch und bekommst kurzes Feedback. Sag „skip“ zum Überspringen, „again“ zum Wiederholen, „stop“ zum Beenden.</p>
+    <p class="mic-state" id="trainState" hidden></p>
+    <div class="answer" id="trainBox" hidden>
+      <div class="ah" id="trainTask"></div>
+      <div class="aw" id="trainSaid"></div>
+      <div class="ah" id="trainFeedback"></div>
+      <div class="at" id="trainBetter" style="font-size:18px"></div>
+    </div>
+  </div>
+
   <div class="card rb" id="rbCard">
     <button class="secondary" id="rbBtn" type="button" style="width:100%">📅 Wochenrückblick<span class="badge" id="rbBadge" hidden>neu</span></button>
     <div id="rbBody" hidden></div>
@@ -374,6 +386,11 @@ const SR_ERRORS = {
 let quickEnds = 0;
 
 function micState(text, kind = "") {
+  if (mode === "train" || $("trainBtn").classList.contains("on")) {   // beim Training direkt unter dem Knopf anzeigen
+    const t = $("trainState"); t.hidden = !text; t.textContent = text; t.className = "mic-state " + kind;
+    if (text) { $("micState").hidden = true; return; }
+  }
+  $("trainState").hidden = true;
   const el = $("micState"); el.hidden = !text; el.textContent = text; el.className = "mic-state " + kind;
 }
 
@@ -454,15 +471,23 @@ function startListening(m) {
   const c = cfg();
   loadKnown();
   engine = (c.engine === "gemini" && c.gemini && HAS_MIC) ? "gemini" : "browser";
+  if (m === "train") {
+    if (!c.gemini || !HAS_MIC) { setStatus("Das Sprech-Training braucht den Gemini-Schlüssel (⚙︎) und das Mikrofon.", "err"); return; }
+    engine = "gemini";
+  }
   if (engine === "browser" && !SR) { micState("Spracherkennung braucht den Gemini-Schlüssel (⚙︎) oder Google Chrome.", "err"); return; }
   stopListening();
   mode = m;
-  $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
+  if (m !== "train") $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
+  else $("trainCard").scrollIntoView({ behavior: "smooth", block: "start" });
   $("micBtn").textContent = m === "single" ? "■ Stopp" : "🎤 Sprechen";
   $("readBtn").textContent = m === "read" ? "■ Lesemodus beenden" : "📖 Lesemodus";
-  $("readHint").hidden = false; $("readExtra").hidden = m !== "read"; $("dimBtn").hidden = m !== "read"; $("pauseText").textContent = cfg().pause;
+  $("trainBtn").textContent = m === "train" ? "■ Training beenden" : "🗣 Sprech-Training";
+  $("trainBtn").classList.toggle("on", m === "train");
+  $("readHint").hidden = m === "train"; $("readExtra").hidden = m !== "read"; $("dimBtn").hidden = m === "single"; $("pauseText").textContent = cfg().pause;
   $("entryCard").classList.toggle("read-mode", m === "read");
   if (engine === "gemini") {
+    if (m === "train") trainStart();
     startGeminiAudio().catch(e => {
       micState(e && e.name === "NotAllowedError"
         ? "Mikrofon nicht erlaubt: Chrome → ⋮ → Einstellungen → Website-Einstellungen → Mikrofon → diese Seite erlauben."
@@ -472,14 +497,15 @@ function startListening(m) {
   } else {
     try { startRec(); } catch (e) { stopListening(true); return; }
   }
-  if (m === "read" && "wakeLock" in navigator) {
-    navigator.wakeLock.request("screen").then(l => { if (mode === "read") wakeLock = l; else l.release(); }).catch(() => {});
+  if (m !== "single" && "wakeLock" in navigator) {
+    navigator.wakeLock.request("screen").then(l => { if (mode === m) wakeLock = l; else l.release(); }).catch(() => {});
   }
 }
 
 function stopListening(keepState) {
-  const wasRead = mode === "read";
+  const wasRead = mode === "read", wasTrain = mode === "train";
   if (engine === "gemini" && seg) finishSegment(true);   // angefangenen Satz noch auswerten
+  if (wasTrain) trainEnd();
   stopGeminiAudio();
   mode = null;
   try { rec && rec.stop(); } catch {}
@@ -492,11 +518,13 @@ function stopListening(keepState) {
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $("micBtn").classList.remove("on"); $("readBtn").classList.remove("on");
   $("micBtn").textContent = "🎤 Sprechen"; $("readBtn").textContent = "📖 Lesemodus";
+  $("trainBtn").textContent = "🗣 Sprech-Training"; $("trainBtn").classList.remove("on");
   $("readHint").hidden = true; $("entryCard").classList.remove("read-mode"); $("interim").textContent = "";
   $("dimBtn").hidden = true; undim();
   if (keepState !== true) micState("");
 }
 
+$("trainBtn").onclick = () => mode === "train" ? stopListening() : startListening("train");
 $("micBtn").onclick = () => mode === "single" ? stopListening() : startListening("single");
 $("readBtn").onclick = () => mode === "read" ? stopListening() : startListening("read");
 document.addEventListener("visibilitychange", async () => {
@@ -559,17 +587,20 @@ Return JSON: "wort" = the English word or phrase in base form; "uebersetzung" = 
   return geminiJson(body, 10000);
 }
 
-async function geminiJson(body, timeoutMs) {
+async function geminiJson(body, timeoutMs, strong) {
   const c = cfg();
+  const lsKey = strong ? "geminiStrongModel" : "geminiModel";
+  const model = strong ? LS.get(lsKey, "gemini-2.5-flash") : c.model;
+  const pattern = strong ? /flash(?!-lite)/ : /flash-lite/;
   const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    let r = await geminiCall(c.model, body, ctrl.signal);
-    if (r.status === 404) {   // Modell gibt es nicht mehr: aktuelles Flash-Lite suchen
+    let r = await geminiCall(model, body, ctrl.signal);
+    if (r.status === 404) {   // Modell gibt es nicht mehr: aktuelles Flash(-Lite) suchen
       const lr = await fetch(`${GEM}/models?pageSize=200`, { headers: { "x-goog-api-key": c.gemini }, signal: ctrl.signal });
       const names = ((await lr.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
-        .map(m => m.name.replace("models/", "")).filter(n => /flash-lite/.test(n) && !/tts|image|audio|live/.test(n)).sort().reverse();
-      if (!names.length) throw new Error("kein Flash-Lite-Modell gefunden");
-      LS.set("geminiModel", names[0]);
+        .map(m => m.name.replace("models/", "")).filter(n => pattern.test(n) && !/tts|image|audio|live|embed/.test(n)).sort().reverse();
+      if (!names.length) throw new Error("kein passendes Gemini-Modell gefunden");
+      LS.set(lsKey, names[0]);
       r = await geminiCall(names[0], body, ctrl.signal);
     }
     if (r.status === 400 || r.status === 403) throw new Error("Gemini-Schlüssel ungültig");
@@ -600,14 +631,16 @@ function say(word, translation) {
 }
 function sayText(text) { try { speakParts([[text, "de-DE"]]); } catch { speaking = false; } }
 
-function speakParts(parts) {
-  if (!("speechSynthesis" in window)) return;
+function speakParts(parts, then) {
+  if (!("speechSynthesis" in window)) { if (then) then(); return; }
+  let called = false;
+  const finish = () => { if (!called) { called = true; if (then) setTimeout(then, 300); } };
   speaking = true; seg = null;
   try { rec && rec.stop(); } catch {}          // nicht die eigene Ansage mit aufnehmen
   if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   parts = parts.filter(p => p[0]);
   let left = parts.length;
-  const done = () => { if (--left <= 0) { speaking = false; setTimeout(resumeRec, 300); } };
+  const done = () => { if (--left <= 0) { speaking = false; setTimeout(resumeRec, 300); finish(); } };
   // Kurz warten (Mikrofon → Lautsprecher umschalten), dann eine stumme Mini-Ansage zum
   // Aufwecken der Audio-Ausgabe, damit der Anfang des Wortes nicht abgeschnitten wird.
   setTimeout(() => {
@@ -623,7 +656,7 @@ function speakParts(parts) {
     }
   }, 350);
   const chars = parts.reduce((n, p) => n + p[0].length, 0);
-  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); } }, 6000 + chars * 90);   // Sicherheitsnetz
+  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); finish(); } }, 6000 + chars * 90);   // Sicherheitsnetz
 }
 
 async function quickTranslate(item) {
@@ -719,7 +752,7 @@ function stopGeminiAudio() {
 
 function onAudio(data, rate) {
   if (!mode || !ga) return;
-  if (speaking) { seg = null; preRoll = []; return; }      // eigene Ansage nicht aufnehmen
+  if (speaking || (mode === "train" && train.busy)) { seg = null; preRoll = []; return; }   // eigene Ansage / Auswertung
   const frame = new Float32Array(data);
   const ms = frame.length / rate * 1000;
   let sum = 0; for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
@@ -738,7 +771,8 @@ function onAudio(data, rate) {
   }
   seg.chunks.push(frame); seg.totalMs += ms;
   if (loud) { seg.speechMs += ms; seg.silenceMs = 0; } else seg.silenceMs += ms;
-  if (seg.silenceMs >= cfg().pause * 1000 || seg.totalMs >= VAD.maxMs) finishSegment();
+  const pause = (cfg().pause + (mode === "train" ? 1 : 0)) * 1000;   // beim Antworten darf man nachdenken
+  if (seg.silenceMs >= pause || seg.totalMs >= VAD.maxMs) finishSegment();
 }
 
 function finishSegment(stopping) {
@@ -747,6 +781,7 @@ function finishSegment(stopping) {
   if (s.speechMs < VAD.minSpeechMs) { if (mode && !stopping) micState("🎙 hört zu …", "live"); return; }   // Husten, Klopfen …
   const m = mode;
   beep();
+  if (m === "train") { if (!stopping) trainAnswer(encodeWav(s.chunks, s.rate)); return; }
   if (m === "single" && !stopping) stopListening(true);
   processAudio(encodeWav(s.chunks, s.rate), m);
 }
@@ -853,6 +888,147 @@ $("dimOverlay").addEventListener("pointerdown", ev => {
   $("dimHint").classList.add("show");                               // erster Tipp: nur kurz Hinweis zeigen
   clearTimeout(dimHintTimer); dimHintTimer = setTimeout(() => $("dimHint").classList.remove("show"), 2500);
 });
+
+// ------------------------------------------------------------ Sprech-Training
+// Aufgabe ansagen → Antwort per Mikrofon → Gemini bewertet → Feedback ansagen → nächste Aufgabe.
+const train = { busy: false, task: null, next: null, done: 0, good: 0, session: 0 };
+
+function trainWords() {
+  const words = new Map();
+  for (const [w, k] of Object.entries(knownWords)) if (k && k.ue) words.set(w, { wort: w, ue: k.ue });
+  for (const it of items) if (!it.del && it.quick && it.quick.wort && it.quick.uebersetzung)
+    words.set(it.quick.wort.toLowerCase(), { wort: it.quick.wort, ue: it.quick.uebersetzung });
+  return [...words.values()];
+}
+function trainPick() {
+  const words = trainWords(); if (!words.length) return null;
+  const last = LS.get("trainiert", {});
+  // am längsten (oder nie) geübte zuerst, mit etwas Zufall
+  words.sort((a, b) => ((last[a.wort.toLowerCase()] || 0) + Math.random() * 864e5) - ((last[b.wort.toLowerCase()] || 0) + Math.random() * 864e5));
+  const w = words[0];
+  last[w.wort.toLowerCase()] = Date.now(); LS.set("trainiert", last);
+  return w;
+}
+
+async function trainMakeTask() {
+  const w = trainPick(); if (!w) return null;
+  const art = Math.random() < 0.5 ? "uebersetzen" : "frage";
+  const prompt = `Create one short speaking exercise for a German adult (level B2) practising ACTIVE spoken English.
+Target word: "${w.wort}" (German meaning: ${w.ue}).
+Exercise type: ${art === "uebersetzen"
+    ? `translation - "satz_de": a natural everyday German sentence (max 14 words) whose most natural English translation uses the target word in this meaning. "frage_en": "".`
+    : `question - "frage_en": a short personal or opinion question in simple English (max 15 words) that invites an answer using the target word; do not use the target word in the question itself if avoidable. "satz_de": "".`}
+"loesung": one natural model answer in English that uses the target word.`;
+  const body = { contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.9, maxOutputTokens: 300, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: { satz_de: { type: "STRING" }, frage_en: { type: "STRING" }, loesung: { type: "STRING" } },
+        required: ["satz_de", "frage_en", "loesung"] } } };
+  const t = await geminiJson(body, 15000);
+  return { ...w, art: t.satz_de ? "uebersetzen" : "frage", satz_de: t.satz_de, frage_en: t.frage_en, loesung: t.loesung };
+}
+
+function trainShow(task, said, feedback, better) {
+  $("trainBox").hidden = false;
+  $("trainTask").textContent = task ? (task.art === "uebersetzen" ? "Sag auf Englisch: " + task.satz_de : task.frage_en + "  (Benutze: " + task.wort + ")") : "";
+  $("trainSaid").textContent = said || ""; $("trainFeedback").textContent = feedback || ""; $("trainBetter").textContent = better || "";
+}
+
+function trainAnnounce() {
+  const t = train.task;
+  trainShow(t, "", "", "");
+  micState("🎙 deine Antwort …", "live");
+  const parts = t.art === "uebersetzen"
+    ? [["Sag auf Englisch:", "de-DE"], [t.satz_de, "de-DE"]]
+    : [[t.frage_en, cfg().lang], ["Benutze das Wort", "de-DE"], [t.wort, cfg().lang]];
+  speakParts(parts);
+}
+
+async function trainStart() {
+  const session = ++train.session;
+  Object.assign(train, { busy: true, task: null, next: null, done: 0, good: 0 });
+  await loadKnown();
+  if (!trainWords().length) { sayText("Noch keine Wörter zum Üben. Schlag erst ein paar Wörter beim Lesen nach."); stopListening(true); return; }
+  trainShow(null, "", "Erste Aufgabe wird vorbereitet …", "");
+  await trainNext(session);
+}
+
+async function trainNext(session) {
+  train.busy = true;
+  try {
+    train.task = await (train.next || trainMakeTask());
+    train.next = null;
+    if (session !== train.session || mode !== "train") return;
+    if (!train.task) { stopListening(true); return; }
+    train.busy = false;
+    trainAnnounce();
+    train.next = trainMakeTask().catch(() => null);    // nächste Aufgabe schon vorbereiten
+  } catch (e) {
+    if (session !== train.session) return;
+    trainShow(null, "", "Aufgabe konnte nicht erstellt werden: " + e.message, "");
+    sayText("Fehler: " + e.message + ". Training beendet.");
+    stopListening(true);
+  }
+}
+
+async function trainAnswer(wavB64) {
+  const t = train.task, session = train.session;
+  if (!t || train.busy) return;
+  train.busy = true;
+  micState("⏳ werte aus …", "live");
+  const aufgabe = t.art === "uebersetzen" ? `Translate into English: "${t.satz_de}"` : `Answer this question using the word "${t.wort}": "${t.frage_en}"`;
+  const prompt = `Speaking exercise for a German adult learning English. Task: ${aufgabe}
+Target word: "${t.wort}" (German: ${t.ue}). A possible model answer: "${t.loesung}".
+The audio is the learner's spoken answer. Return JSON:
+- status: "antwort" if they attempted an answer; "weiter" if they only say skip/next/weiter/pass; "wiederholen" if they only say
+  again/repeat/nochmal/what/sorry; "stopp" if they only say stop/stopp/end/fertig/finish; "nichts" if silence, noise or unrelated talk.
+- gehoert: what they said, transcribed in English as spoken (keep their mistakes).
+- wort_benutzt: true if the target word (any form) was used correctly.
+- korrekt: true if the answer fulfils the task and is grammatical and natural enough for a conversation.
+- feedback: 1-2 short, friendly sentences IN GERMAN: the most important point (praise if good; otherwise the main mistake). If they
+  did not use the target word, say how it fits. No lists, max 30 words.
+- besser: a corrected, natural English version of THEIR answer (keep their idea); empty if already fine.
+- aussprache: one short German note about a clearly mispronounced word (especially the target word), otherwise empty. Only if sure.`;
+  const body = { contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: wavB64 } }] }],
+    generationConfig: { temperature: 0.2, maxOutputTokens: 600, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: {
+        status: { type: "STRING", enum: ["antwort", "weiter", "wiederholen", "stopp", "nichts"] },
+        gehoert: { type: "STRING" }, wort_benutzt: { type: "BOOLEAN" }, korrekt: { type: "BOOLEAN" },
+        feedback: { type: "STRING" }, besser: { type: "STRING" }, aussprache: { type: "STRING" } },
+        required: ["status", "gehoert", "wort_benutzt", "korrekt", "feedback", "besser", "aussprache"] } } };
+  try {
+    const r = await geminiJson(body, 30000, true);
+    if (session !== train.session || mode !== "train") return;
+    if (r.status === "stopp") { stopListening(); return; }
+    if (r.status === "nichts") { train.busy = false; micState("🎙 deine Antwort …", "live"); return; }
+    if (r.status === "wiederholen") { train.busy = false; trainAnnounce(); return; }
+    if (r.status === "weiter") {
+      trainShow(t, "", "Übersprungen. Lösung: " + t.loesung, "");
+      speakParts([["Zum Beispiel:", "de-DE"], [t.loesung, cfg().lang]], () => trainNext(session));
+      return;
+    }
+    train.done++; if (r.korrekt && r.wort_benutzt) train.good++;
+    const better = (r.besser || "").trim();
+    trainShow(t, "„" + r.gehoert + "“", [r.feedback, r.aussprache].filter(Boolean).join(" "), better ? "✓ " + better : "");
+    const parts = [[r.feedback, "de-DE"]];
+    if (better) parts.push(["Besser:", "de-DE"], [better, cfg().lang]);
+    if (r.aussprache) parts.push([r.aussprache, "de-DE"]);
+    speakParts(parts, () => trainNext(session));
+  } catch (e) {
+    if (session !== train.session) return;
+    train.busy = false;
+    trainShow(t, "", "Auswertung fehlgeschlagen: " + e.message + " – bitte nochmal antworten.", "");
+    sayText("Das hat nicht geklappt, bitte nochmal antworten.");
+  }
+}
+
+function trainEnd() {
+  train.session++; train.busy = false;
+  const { done, good } = train;
+  if (done) {
+    const msg = `Training beendet: ${done} ${done === 1 ? "Aufgabe" : "Aufgaben"}, ${good} davon richtig.`;
+    trainShow(null, "", msg, ""); setTimeout(() => sayText(msg), 100);
+  } else $("trainBox").hidden = true;
+}
 
 // ------------------------------------------------------------ Wochenrückblick (rueckblick/*.json aus der Cloud)
 let rbLatest = null, rbAudioUrl = null;
