@@ -127,6 +127,17 @@
   .interim { color:var(--muted); font-style:italic; min-height:1.4em; font-size:14px; margin-top:6px; }
   .status { font-size:14px; margin:10px 0 0; text-align:center; }
   .status:empty { display:none; }
+  .live-log { margin-top:12px; max-height:46vh; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:2px; }
+  .bubble { max-width:86%; padding:9px 13px; border-radius:16px; font-size:15px; line-height:1.45; }
+  .bubble.ki { align-self:flex-start; background:var(--bg); border:1px solid var(--line); border-bottom-left-radius:5px; }
+  .bubble.ich { align-self:flex-end; background:var(--accent); color:var(--accent-text); border-bottom-right-radius:5px; }
+  .bubble.sys { align-self:center; background:none; color:var(--muted); font-size:13px; padding:2px; }
+  #liveBtn.on { background:#c62828; color:#fff; border-color:#c62828; }
+  #liveFeedback h3 { font-size:15px; margin:0 0 6px; }
+  #liveFeedback { text-align:left; }
+  #liveFeedback li { display:block; padding:7px 0; }
+  #liveFeedback s { color:var(--err); }
+  #liveFeedback p { margin:6px 0; }
   .link-btn { margin-left:auto; background:none; border:none; padding:2px 4px; font:inherit; font-size:13px; font-weight:500; color:var(--muted); cursor:pointer; width:auto; min-height:0; box-shadow:none; }
   .link-btn:hover { color:var(--accent); }
   .card-title { display:flex; align-items:center; gap:8px; }
@@ -254,18 +265,6 @@
 
   <section class="view" id="view-buch" data-view="buch">
     <div class="col">
-  <div class="card" id="talkCard">
-    <h2 class="card-title">📚 Buchgespräch</h2>
-    <button class="primary mic" id="talkBtn" type="button" style="width:100%">Gespräch starten</button>
-    <p class="hint">Sprich auf Englisch über das, was du gelesen hast. Die KI kennt das Buch nur bis zu deiner Seite. „stop“ beendet das Gespräch.</p>
-    <p class="mic-state" id="talkState" hidden></p>
-    <div class="answer" id="talkBox" hidden>
-      <div class="ah" id="talkSaid"></div>
-      <div class="aw" id="talkReply" style="font-size:17px;font-weight:500"></div>
-      <div class="ah" id="talkFix"></div>
-    </div>
-  </div>
-
   <div class="card" id="bookCard">
     <h2 class="card-title">📖 Mein Buch</h2>
     <div class="field">
@@ -298,6 +297,20 @@
         <input id="iaUrl" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://archive.org/details/…">
       </div>
     </details>
+  </div>
+  <div class="card" id="talkCard">
+    <h2 class="card-title">📚 Buchgespräch</h2>
+    <button class="primary mic" id="talkBtn" type="button" style="width:100%">Gespräch starten</button>
+    <button class="secondary" id="liveBtn" type="button" style="width:100%;margin-top:8px">⚡ Live-Gespräch – flüssig wie am Telefon (Beta)</button>
+    <p class="hint">Sprich auf Englisch über das, was du gelesen hast – die KI kennt das Buch nur bis zu deiner Seite. <b>Live</b>: antwortet ohne Pause mit natürlicher Stimme, danach gibt's Tipps zu deinem Englisch.</p>
+    <p class="mic-state" id="talkState" hidden></p>
+    <div id="liveLog" class="live-log" hidden aria-live="polite"></div>
+    <div id="liveFeedback" class="answer" hidden></div>
+    <div class="answer" id="talkBox" hidden>
+      <div class="ah" id="talkSaid"></div>
+      <div class="aw" id="talkReply" style="font-size:17px;font-weight:500"></div>
+      <div class="ah" id="talkFix"></div>
+    </div>
   </div>
     </div>
     <div class="col col-wide">
@@ -710,6 +723,7 @@ function onFinal(t) {
 
 let engine = "browser";
 function startListening(m) {
+  if (live.on) liveEnd();
   const c = cfg();
   loadKnown();
   engine = (c.engine === "gemini" && c.gemini && HAS_MIC) ? "gemini" : "browser";
@@ -770,7 +784,7 @@ function stopListening(keepState) {
 }
 
 $("talkShortcutBtn").onclick = () => { showView("buch"); if (book && $("bookPage").value.trim() && mode !== "talk") startListening("talk"); };
-$("talkBtn").onclick = () => mode === "talk" ? stopListening() : startListening("talk");
+$("talkBtn").onclick = () => { if (live.on) liveEnd(); mode === "talk" ? stopListening() : startListening("talk"); };
 $("trainBtn").onclick = () => mode === "train" ? stopListening() : startListening("train");
 $("micBtn").onclick = () => mode === "single" ? stopListening() : startListening("single");
 $("readBtn").onclick = () => mode === "read" ? stopListening() : startListening("read");
@@ -1514,7 +1528,7 @@ $("bookFile").onchange = async () => {
     const old = await idb.get(b.title);
     if (old && old.pn) b.pn = old.pn;                // vorhandene Seitenzahlen behalten
     if (old && old.ia) b.ia = old.ia;
-    await idb.put(b.title, b); await loadBook(b.title); $("bookSetup").open = !b.pn;
+    await idb.put(b.title, b); await loadBook(b.title); $("bookSetup").open = !b.pn && !(b.marks && b.marks.length);
     uploadBook(b);
   } catch (e) { $("bookInfo").textContent = "E-Book konnte nicht gelesen werden: " + e.message; }
   $("bookFile").value = "";
@@ -1945,6 +1959,172 @@ $("nlmBtn").onclick = async () => {
   const pre = el("textarea"); pre.value = text; pre.readOnly = true; pre.rows = 8; pre.style.width = "100%";
   info.append(pre);
 };
+
+
+// ------------------------------------------------------------ Live-Gespräch (Gemini Live API, Echtzeit-Audio)
+// Mikrofon → 16-kHz-PCM über WebSocket → Gemini antwortet mit 24-kHz-Audio + Mitschrift.
+const live = { ws: null, on: false, mic: null, play: null, playEnd: 0, srcs: [], du: "", ki: "", log: [], duEl: null, kiEl: null };
+const LIVE_WS = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+async function liveModel() {
+  const known = LS.get("liveModel", "");
+  if (known) return known;
+  const r = await fetch(`${GEM}/models?pageSize=200`, { headers: { "x-goog-api-key": cfg().gemini } });
+  if (!r.ok) throw new Error(r.status === 400 || r.status === 403 ? "Gemini-Schlüssel ungültig" : "Gemini HTTP " + r.status);
+  const names = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes("bidiGenerateContent"))
+    .map(m => m.name.replace("models/", ""));
+  const pick = names.filter(n => /native-audio/.test(n)).sort().reverse()[0] || names.filter(n => /flash/.test(n)).sort().reverse()[0];
+  if (!pick) throw new Error("Für deinen Schlüssel gibt es (noch) kein Live-Modell");
+  LS.set("liveModel", pick); return pick;
+}
+function liveBubble(cls, text) {
+  const b = el("div", text, "bubble " + cls); $("liveLog").append(b); $("liveLog").scrollTop = 1e9; return b;
+}
+function liveSend(obj) { if (live.ws && live.ws.readyState === 1) live.ws.send(JSON.stringify(obj)); }
+function b64FromBytes(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+
+async function liveStart() {
+  const c = cfg();
+  if (!c.gemini) { openSettings(); return; }
+  if (mode) stopListening(true);
+  try { await syncPages(); } catch {}
+  if (!book || !$("bookPage").value.trim()) {
+    $("bookSetup").open = true; $("liveLog").hidden = false;
+    liveBubble("sys", book ? "Trag erst ein, bis zu welcher Seite du gelesen hast." : "Lade erst ein E-Book hoch (Buch hinzufügen & einrichten).");
+    return;
+  }
+  Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [] });
+  $("liveBtn").classList.add("on"); $("liveBtn").textContent = "■ Live-Gespräch beenden";
+  $("liveLog").hidden = false; $("liveLog").replaceChildren(); $("liveFeedback").hidden = true;
+  liveBubble("sys", "Verbinde …");
+  const words = trainWords().sort(() => Math.random() - 0.5).slice(0, 8).map(w => w.wort);
+  const system = `${talkContext()}
+
+You are a warm, curious conversation partner in a two-person book club with a German adult who is improving their spoken English (level B2-C1). This is a live voice conversation.
+- Talk ONLY about what the reader has already read; never mention or hint at anything later in the book.
+- Keep each turn short (1-3 sentences), natural and spoken. Usually end with one open question.
+- React to their ideas: agree, disagree, add a thought or a short quote from the book.
+- If they make a clear grammar or word mistake, casually repeat their idea correctly in your reply (recast), without lecturing.
+- If they ask what a word means, explain it simply in English.
+- If it fits naturally, use some of these words the reader is learning: ${words.join(", ") || "-"}.
+- Start the conversation yourself with an interesting thought about the most recently read pages and a question.`;
+  try {
+    const model = await liveModel();
+    const ws = live.ws = new WebSocket(`${LIVE_WS}?key=${encodeURIComponent(c.gemini)}`);
+    ws.onopen = () => liveSend({ setup: { model: "models/" + model,
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: LS.get("ttsVoice", "Kore") } } } },
+      systemInstruction: { parts: [{ text: system }] },
+      inputAudioTranscription: {}, outputAudioTranscription: {} } });
+    ws.onmessage = async ev => {
+      if (ws !== live.ws) return;
+      let msg; try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : await ev.data.text()); } catch { return; }
+      if (msg.setupComplete) {
+        $("liveLog").lastChild.textContent = "Verbunden – sprich einfach los, wenn sie fertig ist.";
+        await liveMic();
+        liveSend({ clientContent: { turns: [{ role: "user", parts: [{ text: "Hi! Please start our book conversation." }] }], turnComplete: true } });
+        markActive();
+      }
+      const sc = msg.serverContent;
+      if (!sc) return;
+      for (const part of (sc.modelTurn && sc.modelTurn.parts) || []) if (part.inlineData && part.inlineData.data) livePlay(part.inlineData.data);
+      if (sc.inputTranscription && sc.inputTranscription.text) {
+        live.du += sc.inputTranscription.text;
+        if (!live.duEl) live.duEl = liveBubble("ich", ""); live.duEl.textContent = live.du.trim();
+        if (live.ki) liveFlushKi();
+      }
+      if (sc.outputTranscription && sc.outputTranscription.text) {
+        if (live.du) liveFlushDu();
+        live.ki += sc.outputTranscription.text;
+        if (!live.kiEl) live.kiEl = liveBubble("ki", ""); live.kiEl.textContent = live.ki.trim();
+      }
+      if (sc.interrupted) liveStopPlayback();
+      if (sc.turnComplete) { liveFlushDu(); liveFlushKi(); }
+    };
+    ws.onclose = ev => {
+      if (ws !== live.ws) return;
+      if (live.on) {
+        if (/model|not found|not supported/i.test(ev.reason || "")) LS.set("liveModel", "");   // nächstes Mal neu suchen
+        liveBubble("sys", "Verbindung beendet" + (ev.reason ? ": " + ev.reason : "") + (ev.code === 1008 || ev.code === 1007 ? " – Tipp: nochmal starten, die App sucht dann ein anderes Live-Modell." : ""));
+        liveEnd();
+      }
+    };
+    ws.onerror = () => {};
+  } catch (e) { liveBubble("sys", "Live-Gespräch geht gerade nicht: " + e.message); liveEnd(); }
+}
+function liveFlushDu() { if (live.du.trim()) live.log.push({ wer: "reader", text: live.du.trim() }); live.du = ""; live.duEl = null; }
+function liveFlushKi() { if (live.ki.trim()) live.log.push({ wer: "partner", text: live.ki.trim() }); live.ki = ""; live.kiEl = null; }
+
+async function liveMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
+  const ratio = ctx.sampleRate / 16000;
+  node.onaudioprocess = ev => {
+    if (!live.on) return;
+    const inp = ev.inputBuffer.getChannelData(0), n = Math.floor(inp.length / ratio), out = new Int16Array(n);
+    // Solange die KI spricht, Stille schicken: sonst hört sie über den Lautsprecher sich selbst.
+    const quiet = live.play && live.play.currentTime < live.playEnd + 0.25;
+    if (!quiet) for (let i = 0; i < n; i++) { const v = inp[Math.floor(i * ratio)]; out[i] = Math.max(-1, Math.min(1, v)) * 32767; }
+    liveSend({ realtimeInput: { audio: { data: b64FromBytes(new Uint8Array(out.buffer)), mimeType: "audio/pcm;rate=16000" } } });
+  };
+  src.connect(node); node.connect(ctx.destination);
+  live.mic = { stream, ctx, src, node };
+  if (!live.on) liveStopMic();
+}
+function liveStopMic() {
+  if (!live.mic) return;
+  try { live.mic.node.disconnect(); live.mic.src.disconnect(); } catch {}
+  live.mic.stream.getTracks().forEach(t => t.stop()); live.mic.ctx.close().catch(() => {});
+  live.mic = null;
+}
+function livePlay(b64) {
+  if (!live.play) { try { live.play = new AudioContext({ sampleRate: 24000 }); } catch { live.play = new AudioContext(); } }
+  const ctx = live.play; ctx.resume();
+  const bin = atob(b64), n = bin.length >> 1, buf = ctx.createBuffer(1, n, 24000), ch = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = ((bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) << 16 >> 16) / 32768;
+  const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination);
+  const at = Math.max(ctx.currentTime + 0.03, live.playEnd); s.start(at); live.playEnd = at + buf.duration;
+  live.srcs.push(s); s.onended = () => { live.srcs = live.srcs.filter(x => x !== s); };
+}
+function liveStopPlayback() {
+  for (const s of live.srcs) { try { s.stop(); } catch {} }
+  live.srcs = []; live.playEnd = 0;
+}
+function liveEnd() {
+  const wasOn = live.on; live.on = false;
+  const ws = live.ws; live.ws = null;
+  try { ws && ws.close(); } catch {}
+  liveStopMic(); liveStopPlayback();
+  if (live.play) { live.play.close().catch(() => {}); live.play = null; }
+  $("liveBtn").classList.remove("on"); $("liveBtn").textContent = "⚡ Live-Gespräch – flüssig wie am Telefon (Beta)";
+  liveFlushDu(); liveFlushKi();
+  if (wasOn && live.log.some(h => h.wer === "reader")) liveFeedback(live.log.slice());
+}
+// Nach dem Gespräch: kurze, persönliche Rückmeldung zum gesprochenen Englisch
+async function liveFeedback(log) {
+  const box = $("liveFeedback"); box.hidden = false; box.replaceChildren(el("p", "Ich schaue mir dein Englisch an …", "small"));
+  const prompt = `Here is a transcript of a spoken English conversation. READER is a German adult learner (B2-C1); the transcript comes from speech recognition, so ignore punctuation, capitalisation and obvious recognition glitches.
+${log.map(h => (h.wer === "reader" ? "READER: " : "PARTNER: ") + h.text).join("\n")}
+Give friendly feedback in GERMAN on the READER's English only:
+- lob: one specific thing they did well (one sentence).
+- fehler: up to 4 of the most useful corrections; each with "gesagt" (what they said, short), "besser" (natural English version) and "warum" (very short German explanation). Only real mistakes or clearly unnatural phrasing; empty list if there are none.
+- tipp: one concrete tip for next time (one sentence, German), e.g. a useful phrase to try.`;
+  try {
+    const r = await geminiJson({ contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.3, maxOutputTokens: 900, responseMimeType: "application/json",
+        responseSchema: { type: "OBJECT", properties: { lob: { type: "STRING" }, tipp: { type: "STRING" },
+          fehler: { type: "ARRAY", items: { type: "OBJECT", properties: { gesagt: { type: "STRING" }, besser: { type: "STRING" }, warum: { type: "STRING" } }, required: ["gesagt", "besser", "warum"] } } },
+          required: ["lob", "fehler", "tipp"] } } }, 40000, true);
+    const out = [el("h3", "Rückmeldung zu deinem Englisch"), el("p", "👍 " + r.lob)];
+    if (r.fehler.length) {
+      const ul = el("ul");
+      for (const f of r.fehler) { const li = el("li"); li.append(el("s", f.gesagt), document.createTextNode(" → "), el("b", f.besser), el("div", f.warum, "small")); ul.append(li); }
+      out.push(ul);
+    } else out.push(el("p", "Keine echten Fehler gefunden – stark!"));
+    out.push(el("p", "💡 " + r.tipp));
+    box.replaceChildren(...out);
+  } catch (e) { box.replaceChildren(el("p", "Keine Rückmeldung möglich: " + e.message, "small")); }
+}
+$("liveBtn").onclick = () => live.on ? liveEnd() : liveStart();
 
 // ------------------------------------------------------------ Bereiche (Lesen · Buch · Üben · Wörter)
 const VIEW_TITLES = { lesen: "Lesen", buch: "Buch", ueben: "Üben", woerter: "Wörter" };
