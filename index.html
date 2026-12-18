@@ -127,6 +127,38 @@
     <p class="hint" id="readHint" hidden>Sprich den Satz, dann „word“ und das Wort. Nach <span id="pauseText">3</span>&nbsp;Sekunden Pause wird automatisch gespeichert und übersetzt. Danach „more“ sagen für eine kurze Erklärung.<span id="readExtra"> Der Lesemodus hört danach weiter zu, der Bildschirm bleibt an.</span></p>
   </div>
 
+  <div class="card" id="talkCard">
+    <button class="secondary mic" id="talkBtn" type="button" style="width:100%">📚 Buchgespräch</button>
+    <p class="hint">Sprich auf Englisch über das, was du gelesen hast. Die KI kennt das Buch nur bis zu deiner Seite. „stop“ beendet das Gespräch.</p>
+    <p class="mic-state" id="talkState" hidden></p>
+    <div class="answer" id="talkBox" hidden>
+      <div class="ah" id="talkSaid"></div>
+      <div class="aw" id="talkReply" style="font-size:17px;font-weight:500"></div>
+      <div class="ah" id="talkFix"></div>
+    </div>
+    <details id="bookSetup" style="margin-top:10px">
+      <summary class="small" id="bookSummary">Buch einrichten</summary>
+      <div class="field" style="margin-top:8px">
+        <label for="bookSel">Buch</label>
+        <select id="bookSel"></select>
+      </div>
+      <div class="field">
+        <label for="bookFile">E-Book hochladen (EPUB)</label>
+        <input type="file" id="bookFile" accept=".epub,application/epub+zip">
+      </div>
+      <div class="field">
+        <label for="pageJson">Seitenzahlen (optional): Inhalt von <code>…_page_numbers.json</code> hier einfügen</label>
+        <textarea id="pageJson" rows="3" placeholder='{"pages":[{"leafNum":1,"pageNumber":"",…'></textarea>
+        <button class="secondary" id="pageJsonBtn" type="button" style="margin-top:6px">Seitenzahlen übernehmen</button>
+      </div>
+      <div class="field">
+        <label for="bookPage">Ich habe gelesen bis Seite</label>
+        <input id="bookPage" inputmode="numeric" autocomplete="off" placeholder="z. B. 84">
+      </div>
+      <div class="small" id="bookInfo"></div>
+    </details>
+  </div>
+
   <div class="card" id="trainCard">
     <button class="secondary mic" id="trainBtn" type="button" style="width:100%">🗣 Sprech-Training</button>
     <p class="hint" id="trainHint">Die App gibt dir kleine Aufgaben mit deinen Wörtern, du antwortest laut auf Englisch und bekommst kurzes Feedback. Sag „skip“ zum Überspringen, „again“ zum Wiederholen, „stop“ zum Beenden.</p>
@@ -366,6 +398,8 @@ $("quelle").addEventListener("change", rememberBook);
 renderBooks();
 
 // ------------------------------------------------------------ Spracherkennung
+const VOICE = { train: { btn: "trainBtn", card: "trainCard", state: "trainState", on: "■ Training beenden", off: "🗣 Sprech-Training" },
+                talk: { btn: "talkBtn", card: "talkCard", state: "talkState", on: "■ Gespräch beenden", off: "📚 Buchgespräch" } };
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, mode = null;          // mode: "single" | "read" | null
 let readBuffer = "", silenceTimer = null, wakeLock = null;
@@ -388,11 +422,13 @@ const SR_ERRORS = {
 let quickEnds = 0;
 
 function micState(text, kind = "") {
-  if (mode === "train" || $("trainBtn").classList.contains("on")) {   // beim Training direkt unter dem Knopf anzeigen
-    const t = $("trainState"); t.hidden = !text; t.textContent = text; t.className = "mic-state " + kind;
-    if (text) { $("micState").hidden = true; return; }
+  for (const [m, v] of Object.entries(VOICE)) {      // Training/Gespräch: Status direkt unter dem eigenen Knopf
+    const t = $(v.state);
+    if (mode === m || $(v.btn).classList.contains("on")) {
+      t.hidden = !text; t.textContent = text; t.className = "mic-state " + kind;
+      if (text) { $("micState").hidden = true; return; }
+    } else t.hidden = true;
   }
-  $("trainState").hidden = true;
   const el = $("micState"); el.hidden = !text; el.textContent = text; el.className = "mic-state " + kind;
 }
 
@@ -473,23 +509,23 @@ function startListening(m) {
   const c = cfg();
   loadKnown();
   engine = (c.engine === "gemini" && c.gemini && HAS_MIC) ? "gemini" : "browser";
-  if (m === "train") {
-    if (!c.gemini || !HAS_MIC) { setStatus("Das Sprech-Training braucht den Gemini-Schlüssel (⚙︎) und das Mikrofon.", "err"); return; }
+  if (VOICE[m]) {
+    if (!c.gemini || !HAS_MIC) { setStatus("Training und Buchgespräch brauchen den Gemini-Schlüssel (⚙︎) und das Mikrofon.", "err"); return; }
     engine = "gemini";
   }
   if (engine === "browser" && !SR) { micState("Spracherkennung braucht den Gemini-Schlüssel (⚙︎) oder Google Chrome.", "err"); return; }
   stopListening();
   mode = m;
-  if (m !== "train") $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
-  else $("trainCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!VOICE[m]) $(m === "read" ? "readBtn" : "micBtn").classList.add("on");
+  else $(VOICE[m].card).scrollIntoView({ behavior: "smooth", block: "start" });
   $("micBtn").textContent = m === "single" ? "■ Stopp" : "🎤 Sprechen";
   $("readBtn").textContent = m === "read" ? "■ Lesemodus beenden" : "📖 Lesemodus";
-  $("trainBtn").textContent = m === "train" ? "■ Training beenden" : "🗣 Sprech-Training";
-  $("trainBtn").classList.toggle("on", m === "train");
-  $("readHint").hidden = m === "train"; $("readExtra").hidden = m !== "read"; $("dimBtn").hidden = m === "single"; $("pauseText").textContent = cfg().pause;
+  for (const [k, v] of Object.entries(VOICE)) { $(v.btn).textContent = m === k ? v.on : v.off; $(v.btn).classList.toggle("on", m === k); }
+  $("readHint").hidden = !!VOICE[m]; $("readExtra").hidden = m !== "read"; $("dimBtn").hidden = m === "single"; $("pauseText").textContent = cfg().pause;
   $("entryCard").classList.toggle("read-mode", m === "read");
   if (engine === "gemini") {
     if (m === "train") trainStart();
+    if (m === "talk") talkStart();
     startGeminiAudio().catch(e => {
       micState(e && e.name === "NotAllowedError"
         ? "Mikrofon nicht erlaubt: Chrome → ⋮ → Einstellungen → Website-Einstellungen → Mikrofon → diese Seite erlauben."
@@ -505,9 +541,10 @@ function startListening(m) {
 }
 
 function stopListening(keepState) {
-  const wasRead = mode === "read", wasTrain = mode === "train";
+  const wasRead = mode === "read", wasTrain = mode === "train", wasTalk = mode === "talk";
   if (engine === "gemini" && seg) finishSegment(true);   // angefangenen Satz noch auswerten
   if (wasTrain) trainEnd();
+  if (wasTalk) talkEnd();
   stopGeminiAudio();
   mode = null;
   try { rec && rec.stop(); } catch {}
@@ -520,12 +557,13 @@ function stopListening(keepState) {
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $("micBtn").classList.remove("on"); $("readBtn").classList.remove("on");
   $("micBtn").textContent = "🎤 Sprechen"; $("readBtn").textContent = "📖 Lesemodus";
-  $("trainBtn").textContent = "🗣 Sprech-Training"; $("trainBtn").classList.remove("on");
+  for (const v of Object.values(VOICE)) { $(v.btn).textContent = v.off; $(v.btn).classList.remove("on"); }
   $("readHint").hidden = true; $("entryCard").classList.remove("read-mode"); $("interim").textContent = "";
   $("dimBtn").hidden = true; undim();
   if (keepState !== true) micState("");
 }
 
+$("talkBtn").onclick = () => mode === "talk" ? stopListening() : startListening("talk");
 $("trainBtn").onclick = () => mode === "train" ? stopListening() : startListening("train");
 $("micBtn").onclick = () => mode === "single" ? stopListening() : startListening("single");
 $("readBtn").onclick = () => mode === "read" ? stopListening() : startListening("read");
@@ -754,7 +792,7 @@ function stopGeminiAudio() {
 
 function onAudio(data, rate) {
   if (!mode || !ga) return;
-  if (speaking || (mode === "train" && train.busy)) { seg = null; preRoll = []; return; }   // eigene Ansage / Auswertung
+  if (speaking || (mode === "train" && train.busy) || (mode === "talk" && talk.busy)) { seg = null; preRoll = []; return; }   // eigene Ansage / Auswertung
   const frame = new Float32Array(data);
   const ms = frame.length / rate * 1000;
   let sum = 0; for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
@@ -773,7 +811,7 @@ function onAudio(data, rate) {
   }
   seg.chunks.push(frame); seg.totalMs += ms;
   if (loud) { seg.speechMs += ms; seg.silenceMs = 0; } else seg.silenceMs += ms;
-  const pause = (cfg().pause + (mode === "train" ? 1 : 0)) * 1000;   // beim Antworten darf man nachdenken
+  const pause = (cfg().pause + (VOICE[mode] ? 1 : 0)) * 1000;   // beim Antworten darf man nachdenken
   if (seg.silenceMs >= pause || seg.totalMs >= VAD.maxMs) finishSegment();
 }
 
@@ -784,6 +822,7 @@ function finishSegment(stopping) {
   const m = mode;
   beep();
   if (m === "train") { if (!stopping) trainAnswer(encodeWav(s.chunks, s.rate)); return; }
+  if (m === "talk") { if (!stopping) talkAnswer(encodeWav(s.chunks, s.rate)); return; }
   if (m === "single" && !stopping) stopListening(true);
   processAudio(encodeWav(s.chunks, s.rate), m);
 }
@@ -890,6 +929,288 @@ $("dimOverlay").addEventListener("pointerdown", ev => {
   $("dimHint").classList.add("show");                               // erster Tipp: nur kurz Hinweis zeigen
   clearTimeout(dimHintTimer); dimHintTimer = setTimeout(() => $("dimHint").classList.remove("show"), 2500);
 });
+
+// ------------------------------------------------------------ Bücher (EPUB) – bleiben nur auf diesem Gerät (IndexedDB)
+const idb = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("vokabeln", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("buecher");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => {
+    const t = db.transaction("buecher", mode); const r = fn(t.objectStore("buecher"));
+    t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }); };
+  return { get: k => tx("readonly", s => s.get(k)), put: (k, v) => tx("readwrite", s => s.put(v, k)), keys: () => tx("readonly", s => s.getAllKeys()) };
+})();
+
+// Minimaler ZIP-Leser (EPUB ist ein ZIP): Zentralverzeichnis lesen, Einträge mit deflate-raw entpacken
+async function unzip(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf);
+  let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("keine gültige EPUB-Datei");
+  let p = v.getUint32(e + 16, true); const n = v.getUint16(e + 10, true), files = {};
+  const dec = new TextDecoder();
+  for (let i = 0; i < n; i++) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+    const nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
+    const off = v.getUint32(p + 42, true), name = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+    files[name] = { method, size, off };
+    p += 46 + nl + xl + cl;
+  }
+  const read = async name => {
+    const f = files[name]; if (!f) return null;
+    const start = f.off + 30 + v.getUint16(f.off + 26, true) + v.getUint16(f.off + 28, true);
+    const data = u8.subarray(start, start + f.size);
+    if (f.method === 0) return dec.decode(data);
+    const ds = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return await new Response(ds).text();
+  };
+  return { names: Object.keys(files), read };
+}
+
+// EPUB → reiner Text in Lesereihenfolge, dazu Seitenmarken (falls im E-Book vorhanden) und Kapitelüberschriften
+async function parseEpub(buf) {
+  const z = await unzip(buf);
+  const xml = t => new DOMParser().parseFromString(t, "application/xml");
+  const container = xml(await z.read("META-INF/container.xml"));
+  const opfPath = container.getElementsByTagName("rootfile")[0].getAttribute("full-path");
+  const opf = xml(await z.read(opfPath)), dir = opfPath.includes("/") ? opfPath.replace(/[^/]*$/, "") : "";
+  const title = (opf.getElementsByTagName("dc:title")[0] || opf.getElementsByTagNameNS("*", "title")[0] || {}).textContent || "Buch";
+  const manifest = {};
+  for (const it of opf.getElementsByTagNameNS("*", "item")) manifest[it.getAttribute("id")] = it.getAttribute("href");
+  const resolve = href => { const parts = (dir + decodeURIComponent(href.split("#")[0])).split("/"), out = [];
+    for (const x of parts) { if (x === "..") out.pop(); else if (x !== ".") out.push(x); } return out.join("/"); };
+  let text = ""; const marks = [], heads = [];
+  const BLOCK = /^(p|div|h[1-6]|li|blockquote|section|article|tr|br|hr|figcaption|dt|dd|pre)$/i;
+  const walk = node => {
+    for (const ch of node.childNodes) {
+      if (ch.nodeType === 3) { text += ch.nodeValue.replace(/\s+/g, " "); continue; }
+      if (ch.nodeType !== 1) continue;
+      const tag = ch.localName || "", type = (ch.getAttribute("epub:type") || ch.getAttributeNS("http://www.idpf.org/2007/ops", "type") || "") + " " + (ch.getAttribute("role") || "");
+      if (/pagebreak/.test(type)) {
+        const label = ch.getAttribute("title") || ch.getAttribute("aria-label") || ch.textContent.trim() || (ch.id || "").replace(/^\D+/, "");
+        if (label) marks.push({ page: label.replace(/^(page|seite)\s*/i, "").trim(), off: text.length });
+        continue;
+      }
+      if (/^(script|style|head)$/i.test(tag)) continue;
+      if (/^h[1-3]$/i.test(tag) && ch.textContent.trim()) heads.push({ title: ch.textContent.trim().replace(/\s+/g, " ").slice(0, 120), off: text.length });
+      walk(ch);
+      if (BLOCK.test(tag) && !text.endsWith("\n")) text += "\n";
+    }
+  };
+  for (const ref of opf.getElementsByTagNameNS("*", "itemref")) {
+    const href = manifest[ref.getAttribute("idref")]; if (!href) continue;
+    const raw = await z.read(resolve(href)); if (!raw) continue;
+    let doc = new DOMParser().parseFromString(raw, "application/xhtml+xml");
+    if (doc.getElementsByTagName("parsererror").length) doc = new DOMParser().parseFromString(raw, "text/html");
+    const body = doc.body || doc.getElementsByTagName("body")[0]; if (!body) continue;
+    walk(body); text += "\n";
+  }
+  text = text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return { title: title.trim(), text, marks, heads };
+}
+
+// page_numbers.json (Internet-Archive-Format) – auch wenn aus dem Browser kopiert:
+// echtes JSON, JSON mit Text drumherum (z. B. „Pretty-print“) oder Firefox-Ansicht („leafNum  12“ / „pageNumber  "7"“)
+function parsePageNumbers(raw) {
+  raw = (raw || "").trim(); if (!raw) return null;
+  let pages = null;
+  const tryJson = t => { try { const j = JSON.parse(t); return Array.isArray(j) ? j : j.pages; } catch { return null; } };
+  pages = tryJson(raw) || tryJson(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+  let list = [];
+  if (Array.isArray(pages)) list = pages.map(p => ({ leaf: +p.leafNum, page: String(p.pageNumber ?? "").trim() }));
+  else {                                    // Text ohne gültiges JSON: Paare „leafNum … pageNumber …“ heraussuchen
+    const re = /leafNum["']?\s*[:\t ]\s*(\d+)[\s\S]*?pageNumber["']?\s*[:\t ]\s*["']?([^"'\s,}\]]*)/g;
+    let m; while ((m = re.exec(raw))) list.push({ leaf: +m[1], page: m[2].trim() });
+  }
+  list = list.filter(x => x.leaf > 0);
+  if (!list.length) return null;
+  return { pages: list, leaves: Math.max(...list.map(x => x.leaf)) };
+}
+
+// Textstelle, bis zu der gelesen wurde (Ende der angegebenen Seite)
+function bookCut(book, page) {
+  const p = String(page || "").trim(), len = book.text.length;
+  if (!p) return { off: 0, how: "" };
+  let off = null, how = "";
+  const mi = book.marks.findIndex(m => m.page === p);
+  if (mi >= 0) { off = mi + 1 < book.marks.length ? book.marks[mi + 1].off : len; how = "genau (Seitenmarken im E-Book)"; }
+  else if (book.pn) {
+    const e = book.pn.pages.filter(x => x.page === p);
+    if (e.length) { off = Math.round(len * Math.max(...e.map(x => x.leaf)) / book.pn.leaves); how = "ungefähr (aus den Seitenzahlen)"; }
+  }
+  if (off === null && /^\d+$/.test(p)) {
+    const nums = book.marks.map(m => +m.page).filter(Boolean);
+    const last = nums.length ? Math.max(...nums) : (book.pn ? Math.max(...book.pn.pages.map(x => +x.page || 0)) : 0);
+    off = Math.round(len * Math.min(1, +p / (last || Math.max(1, len / 2000))));
+    how = "geschätzt";
+  }
+  if (off === null) return { off: 0, how: "Seite nicht gefunden" };
+  if (mi < 0) {                                  // geschätzte Stelle: bis zum Satzende auffüllen
+    const end = book.text.slice(off, off + 600).search(/[.!?…]["”’)]?\s/);
+    if (end >= 0) off += end + 1;
+  }
+  return { off: Math.min(off, len), how };
+}
+
+let book = null;
+async function loadBook(title) {
+  book = title ? await idb.get(title) : null;
+  LS.set("buchAktiv", book ? book.title : "");
+  const keys = await idb.keys();
+  $("bookSel").replaceChildren(...[["", keys.length ? "– Buch wählen –" : "– noch kein Buch –"], ...keys.map(k => [k, k])].map(([v, t]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = t; o.selected = book && v === book.title; return o; }));
+  $("bookPage").value = book ? (LS.get("buchSeiten", {})[book.title] || "") : "";
+  bookShowCut();
+}
+function bookShowCut() {
+  const info = $("bookInfo");
+  if (!book) { info.textContent = "Lade ein EPUB hoch, um über das Buch zu sprechen."; $("bookSummary").textContent = "Buch einrichten"; return; }
+  const page = $("bookPage").value.trim(), c = bookCut(book, page);
+  const pages = book.marks.length ? `${book.marks.length} Seitenmarken im E-Book` : book.pn ? `Seitenzahlen für ${book.pn.pages.filter(x => x.page).length} Seiten` : "keine Seitenzahlen";
+  $("bookSummary").textContent = `📖 ${book.title}` + (page ? ` · bis S. ${page}` : "");
+  if (!page) { info.textContent = `${book.title}: ${Math.round(book.text.length / 1000)} 000 Zeichen, ${pages}. Trag ein, bis zu welcher Seite du gelesen hast.`; return; }
+  const tail = book.text.slice(Math.max(0, c.off - 160), c.off).replace(/\s+/g, " ").trim();
+  info.textContent = `${pages}. Die KI kennt das Buch bis hierhin (${c.how}): „…${tail}“ – stimmt das nicht ganz, die Seitenzahl um 1 ändern.`;
+}
+$("bookSel").onchange = () => loadBook($("bookSel").value);
+$("bookPage").addEventListener("input", () => {
+  if (!book) return;
+  const all = LS.get("buchSeiten", {}); all[book.title] = $("bookPage").value.trim(); LS.set("buchSeiten", all);
+  bookShowCut();
+});
+$("bookFile").onchange = async () => {
+  const f = $("bookFile").files[0]; if (!f) return;
+  $("bookInfo").textContent = "Lese das E-Book …";
+  try {
+    const b = await parseEpub(await f.arrayBuffer());
+    if (b.text.trim().length < 1000) throw new Error("kaum Text gefunden");
+    const old = await idb.get(b.title);
+    if (old && old.pn) b.pn = old.pn;                // vorhandene Seitenzahlen behalten
+    await idb.put(b.title, b); await loadBook(b.title);
+  } catch (e) { $("bookInfo").textContent = "E-Book konnte nicht gelesen werden: " + e.message; }
+  $("bookFile").value = "";
+};
+$("pageJsonBtn").onclick = async () => {
+  if (!book) { $("bookInfo").textContent = "Bitte zuerst das EPUB hochladen."; return; }
+  const pn = parsePageNumbers($("pageJson").value);
+  if (!pn) { $("bookInfo").textContent = "In dem eingefügten Text wurden keine Seitenzahlen gefunden. Bitte die ganze Datei kopieren (im Browser: Strg+A / „Alles auswählen“)."; return; }
+  book.pn = pn; await idb.put(book.title, book); $("pageJson").value = "";
+  bookShowCut();
+};
+loadBook(LS.get("buchAktiv", "")).catch(() => {});
+
+// ------------------------------------------------------------ Buchgespräch
+const talk = { busy: false, session: 0, history: [], context: "", words: [] };
+
+function talkShow(said, reply, fix) {
+  $("talkBox").hidden = false;
+  $("talkSaid").textContent = said ? "Du: „" + said + "“" : ""; $("talkReply").textContent = reply || ""; $("talkFix").textContent = fix || "";
+}
+
+function talkContext() {
+  const page = $("bookPage").value.trim(), c = bookCut(book, page);
+  const before = book.text.slice(0, c.off);
+  const chapters = book.heads.filter(h => h.off <= c.off).map(h => h.title);
+  return `BOOK: "${book.title}". The reader has read up to page ${page}.
+Chapter headings read so far: ${chapters.slice(-15).join(" | ") || "-"}
+TEXT OF THE MOST RECENTLY READ PART (ends exactly where the reader stopped):
+"""${before.slice(-40000)}"""`;
+}
+
+async function talkStart() {
+  const session = ++talk.session;
+  Object.assign(talk, { busy: true, history: [] });
+  if (!book || !$("bookPage").value.trim()) {
+    $("bookSetup").open = true;
+    sayText(book ? "Trag erst ein, bis zu welcher Seite du gelesen hast." : "Lade erst unter Buch einrichten ein E-Book hoch.");
+    stopListening(true); return;
+  }
+  talk.context = talkContext();
+  talk.words = trainWords().sort(() => Math.random() - 0.5).slice(0, 8);
+  talkShow("", "", "Gespräch wird vorbereitet …");
+  const prompt = `${talk.context}
+
+You are a warm, curious conversation partner in a two-person book club with a German adult who is improving their spoken English (level B2-C1).
+Rules: talk ONLY about what the reader has already read (the text above and earlier chapters); never mention or hint at anything that comes later in the book.
+Open the conversation: one or two sentences about an interesting idea from the most recently read pages, then one open question. Max 45 words, simple spoken English.
+If it fits naturally, use one of these words the reader is learning: ${talk.words.map(w => w.wort).join(", ") || "-"}.`;
+  try {
+    const r = await geminiJson({ contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.8, maxOutputTokens: 300, responseMimeType: "application/json",
+        responseSchema: { type: "OBJECT", properties: { sag: { type: "STRING" } }, required: ["sag"] } } }, 40000, true);
+    if (session !== talk.session || mode !== "talk") return;
+    talk.history.push({ wer: "partner", text: r.sag });
+    talkShow("", r.sag, "");
+    talk.busy = false;
+    micState("🎙 deine Antwort …", "live");
+    speakParts([[r.sag, cfg().lang]]);
+  } catch (e) {
+    if (session !== talk.session) return;
+    talkShow("", "", "Gespräch konnte nicht starten: " + e.message);
+    sayText("Fehler: " + e.message); stopListening(true);
+  }
+}
+
+async function talkAnswer(wavB64) {
+  const session = talk.session;
+  if (talk.busy) return;
+  talk.busy = true;
+  micState("⏳ denkt nach …", "live");
+  const hist = talk.history.slice(-12).map(h => (h.wer === "partner" ? "PARTNER: " : "READER: ") + h.text).join("\n");
+  const prompt = `${talk.context}
+
+You are a warm, curious conversation partner in a two-person book club with a German adult improving their spoken English (B2-C1).
+Talk ONLY about what the reader has already read; never mention anything that comes later in the book.
+Conversation so far:
+${hist}
+
+The audio is the reader's spoken reply. Return JSON:
+- status: "antwort" if they replied; "wiederholen" if they only ask you to repeat (again/repeat/sorry/what); "stopp" if they only say stop/end/fertig; "nichts" if silence, noise or unrelated talk.
+- gehoert: what they said, transcribed as spoken (keep their mistakes).
+- antwort: your reply in natural spoken English, max 50 words: react to their point (agree, disagree, add an idea or quote from the book), then ask one follow-up question. If it fits naturally, use one of these learning words: ${talk.words.map(w => w.wort).join(", ") || "-"}.
+- fehler: if their English had a clear mistake that matters, ONE short German hint about it (max 15 words), else "".
+- besser: if fehler is set, their sentence in correct natural English, else "".`;
+  const body = { contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: wavB64 } }] }],
+    generationConfig: { temperature: 0.6, maxOutputTokens: 700, responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: {
+        status: { type: "STRING", enum: ["antwort", "wiederholen", "stopp", "nichts"] },
+        gehoert: { type: "STRING" }, antwort: { type: "STRING" }, fehler: { type: "STRING" }, besser: { type: "STRING" } },
+        required: ["status", "gehoert", "antwort", "fehler", "besser"] } } };
+  try {
+    const r = await geminiJson(body, 40000, true);
+    if (session !== talk.session || mode !== "talk") return;
+    if (r.status === "stopp") { stopListening(); return; }
+    if (r.status === "nichts") { talk.busy = false; micState("🎙 deine Antwort …", "live"); return; }
+    if (r.status === "wiederholen") {
+      const last = [...talk.history].reverse().find(h => h.wer === "partner");
+      talk.busy = false; micState("🎙 deine Antwort …", "live");
+      if (last) speakParts([[last.text, cfg().lang]]);
+      return;
+    }
+    talk.history.push({ wer: "reader", text: r.gehoert }, { wer: "partner", text: r.antwort });
+    const fix = r.fehler ? r.fehler + (r.besser ? " → " + r.besser : "") : "";
+    talkShow(r.gehoert, r.antwort, fix);
+    const parts = [];
+    if (r.fehler) { parts.push([r.fehler, "de-DE"]); if (r.besser) parts.push(["Besser:", "de-DE"], [r.besser, cfg().lang]); }
+    parts.push([r.antwort, cfg().lang]);
+    talk.busy = false;
+    micState("🎙 deine Antwort …", "live");
+    speakParts(parts);
+  } catch (e) {
+    if (session !== talk.session) return;
+    talk.busy = false;
+    talkShow("", "", "Das hat nicht geklappt: " + e.message + " – bitte nochmal sagen.");
+    sayText("Das hat nicht geklappt, bitte nochmal sagen.");
+  }
+}
+
+function talkEnd() {
+  talk.session++; talk.busy = false;
+  if (talk.history.length > 1) setTimeout(() => sayText("Schönes Gespräch. Bis zum nächsten Mal!"), 100);
+}
 
 // ------------------------------------------------------------ Sprech-Training
 // Aufgabe ansagen → Antwort per Mikrofon → Gemini bewertet → Feedback ansagen → nächste Aufgabe.
