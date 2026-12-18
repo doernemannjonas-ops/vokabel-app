@@ -142,6 +142,8 @@
   <div class="card rb" id="rbCard">
     <button class="secondary" id="rbBtn" type="button" style="width:100%">📅 Wochenrückblick<span class="badge" id="rbBadge" hidden>neu</span></button>
     <div id="rbBody" hidden></div>
+    <button class="secondary" id="nlmBtn" type="button" style="width:100%;margin-top:10px">🎧 Für NotebookLM-Podcast kopieren</button>
+    <div class="small" id="nlmInfo" hidden></div>
   </div>
 
   <div class="card">
@@ -1063,6 +1065,7 @@ $("rbBtn").onclick = async () => {
     if (!r.ok) throw new Error("GitHub HTTP " + r.status);
     const d = await r.json();
     LS.set("rbGesehen", rbLatest); $("rbBadge").hidden = true;
+    LS.set("rbSchwer", d.schwer || []);         // für den NotebookLM-Text
     const out = [el("div", `Woche ${d.woche.split("-W")[1]}: ${d.neu.length} ${d.neu.length === 1 ? "neues Wort" : "neue Wörter"} · ${d.wiederholungen} Wiederholungen · ${d.nochmal}× „Nochmal“ · ${d.gesamt} Wörter insgesamt`, "rbstats")];
     if (d.titel) {
       out.push(el("h3", d.titel));
@@ -1085,6 +1088,48 @@ $("rbBtn").onclick = async () => {
     list("Neu diese Woche", d.neu);
     body.replaceChildren(...out);
   } catch (e) { body.replaceChildren(el("p", "Rückblick konnte nicht geladen werden: " + e.message, "small")); }
+};
+
+// ------------------------------------------------------------ NotebookLM: Anweisung mit den Wörtern kopieren
+function nlmWords() {
+  const out = new Map(), add = (w, ue) => { const k = (w || "").trim().toLowerCase(); if (k && ue && !out.has(k)) out.set(k, { wort: w.trim(), ue }); };
+  const recent = days => {
+    const since = Date.now() - days * 864e5;
+    for (const it of items) if (!it.del && it.quick && new Date(it.entry.erstellt) >= since) add(it.quick.wort, it.quick.uebersetzung);
+    for (const [w, k] of Object.entries(knownWords)) if (k && k.seit && new Date(k.seit + "T00:00:00") >= since) add(w, k.ue);
+  };
+  recent(7);
+  for (const w of LS.get("rbSchwer", [])) add(w.wort, w.ue);       // schwierigste Karten aus dem Rückblick
+  if (out.size < 8) recent(30);                                     // wenig Neues: weiter zurückgreifen
+  return [...out.values()].slice(0, 15);
+}
+function nlmPrompt(words) {
+  return `Create an English podcast episode of 5 to 10 minutes for a German learner of English (level B2-C1). Speak clearly and naturally, not too fast.
+
+I recently learned these English words (German meaning in brackets):
+${words.map(w => `- ${w.wort} (${w.ue})`).join("\n")}
+
+1. In the conversation about the topic of this notebook, use the words from the list that fit the topic NATURALLY, and briefly explain each one the first time it comes up. Never force a word into the conversation.
+2. End the episode with a short "word corner" (2-3 minutes) for the words you did not use: explain each one simply and give one example sentence that relates to the topic of this episode.
+Keep the whole episode between 5 and 10 minutes.`;
+}
+$("nlmBtn").onclick = async () => {
+  await loadKnown();
+  const words = nlmWords(), info = $("nlmInfo");
+  info.hidden = false;
+  if (!words.length) { info.textContent = "Noch keine Wörter – schlag erst ein paar beim Lesen nach."; return; }
+  const text = nlmPrompt(words);
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {}
+  if (!ok) {                                   // Ersatz, falls die Zwischenablage gesperrt ist
+    const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select();
+    try { ok = document.execCommand("copy"); } catch {} ta.remove();
+  }
+  info.replaceChildren(el("p", ok
+    ? `✓ Kopiert (${words.length} Wörter). In NotebookLM: Notebook öffnen → Audio-Zusammenfassung → Anpassen (Stift) → einfügen → Erstellen.`
+    : "Kopieren nicht möglich – bitte den Text unten markieren und kopieren."));
+  const pre = el("textarea"); pre.value = text; pre.readOnly = true; pre.rows = 8; pre.style.width = "100%";
+  info.append(pre);
 };
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
