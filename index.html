@@ -930,7 +930,16 @@ function startRec() {
   catch (e) { micState("Spracherkennung konnte nicht starten: " + (e.message || e), "err"); throw e; }
 }
 
-function resumeRec() { if (engine === "browser" && mode && !speaking && !rec) { try { startRec(); } catch {} } }
+function resumeRec() {
+  if (!mode || speaking) return;
+  if (engine === "browser") { if (!rec) { try { startRec(); } catch {} } }
+  else if (!ga) startGeminiAudio(true).catch(micFailed);
+}
+// Solange die App spricht, ist das Mikrofon ganz aus: Mit offenem Mikrofon knistert die Stimme am Handylautsprecher.
+function pauseMic() {
+  try { rec && rec.stop(); } catch {}
+  if (ga) stopGeminiAudio();
+}
 
 // Nach einer Sprechpause automatisch speichern (Lesemodus: weiter zuhören, Sprechen: danach aufhören)
 function armSilence() {
@@ -989,18 +998,21 @@ function startListening(m) {
   if (engine === "gemini") {
     if (m === "train") trainStart();
     if (m === "talk") talkStart();
-    startGeminiAudio().catch(e => {
-      micState(e && e.name === "NotAllowedError"
-        ? "Mikrofon nicht erlaubt: Chrome → ⋮ → Einstellungen → Website-Einstellungen → Mikrofon → diese Seite erlauben."
-        : "Mikrofon konnte nicht starten: " + (e && e.message || e), "err");
-      stopListening(true);
-    });
+    startGeminiAudio().catch(micFailed);
   } else {
     try { startRec(); } catch (e) { stopListening(true); return; }
   }
   if (m !== "single" && "wakeLock" in navigator) {
     navigator.wakeLock.request("screen").then(l => { if (mode === m) wakeLock = l; else l.release(); }).catch(() => {});
   }
+}
+
+function micFailed(e) {
+  if (!mode) return;
+  micState(e && e.name === "NotAllowedError"
+    ? "Mikrofon nicht erlaubt: Chrome → ⋮ → Einstellungen → Website-Einstellungen → Mikrofon → diese Seite erlauben."
+    : "Mikrofon konnte nicht starten: " + (e && e.message || e), "err");
+  stopListening(true);
 }
 
 function stopListening(keepState) {
@@ -1128,7 +1140,7 @@ $("sTest").onclick = async () => {
 };
 
 // ------------------------------------------------------------ Sofort-Übersetzung
-let speaking = false;
+let speaking = false, speechNo = 0;      // laufende Nummer: eine alte Ansage darf die nächste nicht als beendet melden
 const GEM = "https://generativelanguage.googleapis.com/v1beta";
 
 // Kurze Aufgaben brauchen kein langes "Nachdenken" – das kostete beim Training viele Sekunden.
@@ -1317,12 +1329,13 @@ async function geminiSpeech(text, signal) {
 }
 function playPcm(pcm) {
   return new Promise(res => {
-    ttsCtx = ttsCtx || new (window.AudioContext || window.webkitAudioContext)();
+    ttsCtx = ttsCtx || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "playback" });
     ttsCtx.resume();
     const buf = ttsCtx.createBuffer(1, pcm.length, 24000), ch = buf.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
-    ttsSrc = ttsCtx.createBufferSource(); ttsSrc.buffer = buf; ttsSrc.connect(ttsCtx.destination);
-    ttsSrc.onended = res; ttsSrc.start();
+    const src = ttsSrc = ttsCtx.createBufferSource(); src.buffer = buf; src.connect(ttsCtx.destination);
+    src.onended = () => { res(); setTimeout(() => { if (ttsSrc === src) ttsCtx.suspend().catch(() => {}); }, 300); };   // Ausgabe nicht offen lassen
+    src.start();
   });
 }
 function stopSpeech() {
@@ -1332,9 +1345,10 @@ function stopSpeech() {
 function speakNatural(parts, then) {
   const text = parts.filter(p => p[0]).map(p => p[0]).join(" … ");
   let called = false;
-  const finish = () => { if (!called) { called = true; speaking = false; setTimeout(resumeRec, 300); if (then) setTimeout(then, 300); } };
+  const no = ++speechNo;
+  const finish = () => { if (!called) { called = true; if (no === speechNo) speaking = false; setTimeout(resumeRec, engine === "gemini" ? 30 : 300); if (then) setTimeout(then, 300); } };
   speaking = true; seg = null;
-  try { rec && rec.stop(); } catch {}
+  pauseMic();
   const spent = spentUntil(LS.get("ttsModel", "gemini-2.5-flash-preview-tts"));
   if (spent) { voiceNote("Gerade spricht die Handy-Stimme: Limit der KI-Stimme erreicht."); speakParts(parts, then, true); return; }
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 9000);
@@ -1357,13 +1371,14 @@ function speakParts(parts, then, noNatural) {
       parts.reduce((n, p) => n + (p[0] || "").length, 0) > 25) return speakNatural(parts, then);
   if (!("speechSynthesis" in window)) { if (then) then(); return; }
   let called = false;
+  const no = ++speechNo;
   const finish = () => { if (!called) { called = true; if (then) setTimeout(then, 300); } };
   speaking = true; seg = null;
-  try { rec && rec.stop(); } catch {}          // nicht die eigene Ansage mit aufnehmen
+  pauseMic();                                  // nicht die eigene Ansage mit aufnehmen
   if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   parts = parts.filter(p => p[0]);
   let left = parts.length;
-  const done = () => { if (--left <= 0) { speaking = false; setTimeout(resumeRec, 300); finish(); } };
+  const done = () => { if (--left <= 0) { if (no === speechNo) speaking = false; setTimeout(resumeRec, engine === "gemini" ? 30 : 300); finish(); } };
   // Kurz warten (Mikrofon → Lautsprecher umschalten), dann eine stumme Mini-Ansage zum
   // Aufwecken der Audio-Ausgabe, damit der Anfang des Wortes nicht abgeschnitten wird.
   setTimeout(() => {
@@ -1379,7 +1394,7 @@ function speakParts(parts, then, noNatural) {
     }
   }, 350);
   const chars = parts.reduce((n, p) => n + p[0].length, 0);
-  setTimeout(() => { if (speaking) { speaking = false; resumeRec(); finish(); } }, 6000 + chars * 90);   // Sicherheitsnetz
+  setTimeout(() => { if (speaking && no === speechNo && !called) { speaking = false; resumeRec(); finish(); } }, 6000 + chars * 90);   // Sicherheitsnetz
 }
 
 async function quickTranslate(item) {
@@ -1470,20 +1485,31 @@ async function openMic() {
   try { return await open(after); } catch { return open(); }
 }
 
-async function startGeminiAudio() {
+// Nur zum Zuhören: ohne Lautsprecher-Ausgabe (sinkId „none“). Sonst hält Android neben dem Mikrofon dauernd eine
+// stumme Ausgabe offen – das knistert am Handylautsprecher.
+function micContext() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { if ("setSinkId" in AC.prototype) return new AC({ sinkId: { type: "none" } }); } catch {}
+  return new AC({ latencyHint: "playback" });
+}
+let micOpening = false;
+async function startGeminiAudio(again) {
   // Echo-Unterdrückung aus: Sie schaltet Android in den Telefonat-Modus (Ton dann über den Handylautsprecher statt Kopfhörer).
-  // Nicht nötig, weil das Mikrofon ohnehin nicht ausgewertet wird, solange die App spricht.
-  const stream = await openMic();
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  await ctx.resume();
-  const src = ctx.createMediaStreamSource(stream);
-  const node = ctx.createScriptProcessor(4096, 1, 1);
-  node.onaudioprocess = ev => onAudio(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
-  src.connect(node); node.connect(ctx.destination);      // Ausgang bleibt stumm
-  if (!mode) { stream.getTracks().forEach(t => t.stop()); ctx.close(); return; }
-  ga = { stream, ctx, src, node };
-  seg = null; preRoll = [];
-  micState("Hört zu …", "live");
+  // Nicht nötig, weil das Mikrofon aus ist, solange die App spricht.
+  if (ga || micOpening) return;
+  micOpening = true;
+  try {
+    const stream = await openMic(), ctx = micContext();
+    await ctx.resume();
+    if (!mode || speaking) { stream.getTracks().forEach(t => t.stop()); ctx.close().catch(() => {}); return; }   // resumeRec öffnet nach der Ansage wieder
+    const src = ctx.createMediaStreamSource(stream);
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    node.onaudioprocess = ev => onAudio(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
+    src.connect(node); node.connect(ctx.destination);      // nötig, damit der Knoten läuft; Ausgang bleibt stumm
+    ga = { stream, ctx, src, node };
+    seg = null; preRoll = [];
+    if (!again) micState("Hört zu …", "live");
+  } finally { micOpening = false; }
 }
 
 function stopGeminiAudio() {
@@ -1551,14 +1577,17 @@ function encodeWav(chunks, inRate, outRate = 16000) {
   return bytesToB64(new Uint8Array(buf));
 }
 
-let beepCtx = null;      // eigener Kontext: der Ton soll auch klingen, wenn das Mikrofon schon geschlossen ist
+let beepCtx = null, beepOsc = null;      // eigener Kontext: der Ton soll auch klingen, wenn das Mikrofon schon geschlossen ist
 function beep() {
   try {
     const ctx = beepCtx || (beepCtx = new (window.AudioContext || window.webkitAudioContext)());
-    if (ctx.state === "suspended") ctx.resume();
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.value = 880; g.gain.value = 0.04;
-    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.08);
+    ctx.resume();
+    const o = beepOsc = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + 0.01;
+    o.frequency.value = 880;                        // weich ein- und ausblenden, sonst knackt es
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.04, t + 0.01);
+    g.gain.setValueAtTime(0.04, t + 0.07); g.gain.linearRampToValueAtTime(0, t + 0.09);
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.1);
+    o.onended = () => setTimeout(() => { if (beepOsc === o) ctx.suspend().catch(() => {}); }, 200);   // Ausgabe nicht offen lassen
   } catch {}
 }
 
@@ -2628,7 +2657,7 @@ function liveFlushKi() { if (live.ki.trim()) live.log.push({ wer: "partner", tex
 
 async function liveMic() {
   const stream = await openMic();
-  const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
+  const ctx = micContext(); await ctx.resume();
   const src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
   const ratio = ctx.sampleRate / 16000;
   node.onaudioprocess = ev => {
