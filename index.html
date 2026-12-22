@@ -672,6 +672,10 @@
     <p class="small">Gemini spricht statt der Handy-Stimme – klingt viel menschlicher, braucht etwa 1–2 s länger. Klappt es nicht (z. B. Tageslimit), spricht automatisch wieder die Handy-Stimme.</p>
   </div>
   <div class="field">
+    <label class="check"><input type="checkbox" id="sNaturalRead"> Natürliche KI-Stimme im Lesemodus</label>
+    <p class="small">Gemini spricht Wort und Übersetzung. Kommt etwa 1–2 s später und zählt zum Tageslimit der KI-Stimme; ist es erreicht, spricht wieder die Handy-Stimme.</p>
+  </div>
+  <div class="field">
     <label for="sTheme">Erscheinungsbild</label>
     <select id="sTheme"><option value="auto">Automatisch (wie das Handy)</option><option value="light">Hell</option><option value="dark">Dunkel</option></select>
   </div>
@@ -698,7 +702,7 @@ const LS = {
 const cfg = () => ({ repo: LS.get("repo", ""), token: LS.get("token", ""), lang: LS.get("lang", "en-GB"),
                      gemini: LS.get("gemini", ""), speak: LS.get("speak", true), pause: LS.get("pause", 3),
                      model: LS.get("geminiModel", "gemini-2.5-flash-lite"), engine: LS.get("engine", "gemini"),
-                     natural: LS.get("natural", false) });
+                     natural: LS.get("natural", false), naturalRead: LS.get("naturalRead", false) });
 
 // ------------------------------------------------------------ Liste & Warteschlange
 let items = LS.get("items", []);   // [{entry, status: wait|ok|err, msg}]
@@ -1054,7 +1058,7 @@ document.addEventListener("visibilitychange", async () => {
 function openSettings() {
   const c = cfg(); $("sRepo").value = c.repo; $("sToken").value = c.token; $("sLang").value = c.lang;
   $("sGemini").value = c.gemini; $("sSpeak").checked = c.speak; $("sPause").value = String(c.pause); $("sEngine").value = c.engine;
-  $("sNatural").checked = c.natural; $("sTheme").value = LS.get("theme", "auto");
+  $("sNatural").checked = c.natural; $("sNaturalRead").checked = c.naturalRead; $("sTheme").value = LS.get("theme", "auto");
   $("sModels").textContent = `Schnell: ${c.model} · Gründlich: ${LS.get("geminiStrongModel", "gemini-2.5-flash")} – die App wechselt automatisch auf neuere stabile Versionen.`;
   $("sStatus").textContent = ""; renderErrors(); fillLiveModels();
   if (c.gemini) liveNames().then(fillLiveModels).catch(() => {});
@@ -1109,7 +1113,9 @@ function storeSettings() {
   LS.set("repo", $("sRepo").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, ""));
   LS.set("token", $("sToken").value.trim()); LS.set("lang", $("sLang").value);
   LS.set("gemini", $("sGemini").value.trim()); LS.set("speak", $("sSpeak").checked); LS.set("pause", Number($("sPause").value)); LS.set("engine", $("sEngine").value);
-  LS.set("natural", $("sNatural").checked); LS.set("geminiSpent", {});      // neuer Schlüssel/Tarif: Limits neu prüfen
+  LS.set("natural", $("sNatural").checked); LS.set("naturalRead", $("sNaturalRead").checked);
+  document.querySelectorAll(".voice-note").forEach(n => { n.hidden = true; });
+  LS.set("geminiSpent", {});      // neuer Schlüssel/Tarif: Limits neu prüfen
   const wish = $("sLive").value; LS.set("liveWish", wish);
   if (wish) { const bad = LS.get("liveBad", {}); delete bad[wish]; LS.set("liveBad", bad); }   // bewusst gewählt: wieder erlauben
   LS.set("theme", $("sTheme").value); applyTheme();
@@ -1303,9 +1309,9 @@ function sayText(text) { try { speakParts([[text, "de-DE"]]); } catch { speaking
 // Natürliche Stimme: Gemini-Sprachausgabe (PCM 24 kHz), nur für längere Sätze (Training/Buchgespräch).
 let ttsCtx = null, ttsSrc = null;
 function voiceNote(text) {
-  const v = VOICE[mode]; if (!v) return;
-  let n = $(v.card).querySelector(".voice-note");
-  if (!n) { n = el("p", "", "hint voice-note"); $(v.state).after(n); }
+  const state = $(VOICE[mode] ? VOICE[mode].state : "micState");
+  let n = state.parentElement.querySelector(".voice-note");
+  if (!n) { n = el("p", "", "hint voice-note"); state.after(n); }
   n.textContent = text; n.hidden = !text;
 }
 async function geminiSpeech(text, signal) {
@@ -1322,7 +1328,9 @@ async function geminiSpeech(text, signal) {
   }
   if (!r.ok) { const p = await geminiProblem(r, LS.get("ttsModel", models[0])); logError("KI-Stimme", p.text); throw Object.assign(new Error(p.msg), { logged: true }); }
   const j = await r.json();
-  const b64 = j.candidates[0].content.parts.find(p => p.inlineData).inlineData.data;
+  const c0 = (j.candidates || [])[0] || {}, part = ((c0.content && c0.content.parts) || []).find(p => p.inlineData);
+  if (!part) throw new Error("Gemini hat keinen Ton geliefert");
+  const b64 = part.inlineData.data;
   const bin = atob(b64), pcm = new Int16Array(bin.length >> 1);
   for (let i = 0; i < pcm.length; i++) pcm[i] = (bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) << 16 >> 16;
   return pcm;
@@ -1342,8 +1350,15 @@ function stopSpeech() {
   try { ttsSrc && ttsSrc.stop(); } catch {}
   try { speechSynthesis.cancel(); } catch {}
 }
-function speakNatural(parts, then) {
-  const text = parts.filter(p => p[0]).map(p => p[0]).join(" … ");
+// Einzelne Wörter brauchen eine Anweisung: sonst rät die KI-Stimme die Sprache oder liefert keinen Ton.
+function wordSpeechText(parts) {
+  const accent = cfg().lang === "en-US" ? "an American" : "a British", de = parts.some(p => p[1] === "de-DE");
+  return `Say clearly and calmly${de ? `, the first part in English with ${accent} accent, everything after it in German` : ` in English with ${accent} accent`}: `
+    + parts.map(p => p[0].trim().replace(/[.…]+$/, "") + (/[!?]$/.test(p[0].trim()) ? "" : ".")).join(" … ");
+}
+function speakNatural(parts, then, words) {
+  parts = parts.filter(p => p[0]);
+  const text = words ? wordSpeechText(parts) : parts.map(p => p[0]).join(" … ");
   let called = false;
   const no = ++speechNo;
   const finish = () => { if (!called) { called = true; if (no === speechNo) speaking = false; setTimeout(resumeRec, engine === "gemini" ? 30 : 300); if (then) setTimeout(then, 300); } };
@@ -1351,7 +1366,7 @@ function speakNatural(parts, then) {
   pauseMic();
   const spent = spentUntil(LS.get("ttsModel", "gemini-2.5-flash-preview-tts"));
   if (spent) { voiceNote("Gerade spricht die Handy-Stimme: Limit der KI-Stimme erreicht."); speakParts(parts, then, true); return; }
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 9000);
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), words ? 6000 : 9000);
   geminiSpeech(text, ctrl.signal).then(pcm => {
     clearTimeout(timer); voiceNote("");
     setTimeout(finish, pcm.length / 24 + 4000);      // Sicherheitsnetz
@@ -1365,8 +1380,10 @@ function speakNatural(parts, then) {
   });
 }
 
-function speakParts(parts, then, noNatural) {
+// words: Wort + Übersetzung bzw. Erklärung beim Lesen (eigene Einstellung für die KI-Stimme)
+function speakParts(parts, then, noNatural, words) {
   const c = cfg();
+  if (!noNatural && words && c.naturalRead && c.gemini && parts.some(p => p[0])) return speakNatural(parts, then, true);
   if (!noNatural && c.natural && c.gemini && (mode === "train" || mode === "talk") &&
       parts.reduce((n, p) => n + (p[0] || "").length, 0) > 25) return speakNatural(parts, then);
   if (!("speechSynthesis" in window)) { if (then) then(); return; }
@@ -1416,7 +1433,7 @@ function announce(item) {
   const known = knownSince(q.wort, item.entry.id);
   showAnswer(q.wort, q.uebersetzung, known ? "↻ " + known : "", item.entry.id);
   if (cfg().speak) {
-    try { speakParts([[q.wort, cfg().lang], [q.uebersetzung, "de-DE"], [known, "de-DE"]]); }
+    try { speakParts([[q.wort, cfg().lang], [q.uebersetzung, "de-DE"], [known, "de-DE"]], null, false, true); }
     catch { speaking = false; resumeRec(); }
   }
 }
@@ -1427,7 +1444,7 @@ function sayMore() {
   const text = it && it.quick.mehr;
   if (!text) { sayText("Dazu habe ich keine Erklärung."); return; }
   showAnswer(it.quick.wort, it.quick.uebersetzung, text, it.entry.id);
-  try { speakParts([[text, cfg().lang]]); } catch { speaking = false; resumeRec(); }
+  try { speakParts([[text, cfg().lang]], null, false, true); } catch { speaking = false; resumeRec(); }
 }
 
 // ------------------------------------------------------------ Schon bekannt? (woerter.json aus der Cloud)

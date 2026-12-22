@@ -22,7 +22,7 @@ Gemini-Schlüssel werden nur im Browser des jeweiligen Geräts gespeichert.
   Flash-/Flash-Lite-Version. Standard ist das schnelle Modell, das gründliche wertet nur
   Live-Gespräche am Ende aus. Bei Störung: einmal wiederholen, dann das andere Modell (`geminiJson`);
   Fehler stehen in den Einstellungen unter „Letzte Gemini-Fehler“.
-- Natürliche Stimme (Einstellung): Gemini-TTS für Training/Buchgespräch, sonst die Stimme des Geräts.
+- Natürliche Stimme: Gemini-TTS, getrennt einschaltbar für Training/Buchgespräch und für den Lesemodus; sonst (und bei Limit) die Stimme des Geräts.
 - Live-Gespräch: WebSocket `BidiGenerateContent`, Mikrofon als 16-kHz-PCM, Antwort als 24-kHz-PCM mit Mitschrift.
   Live-Modell: automatisch das neueste oder in den Einstellungen gewählt; Wiedergabe mit 0,25 s Vorrat.
 - Tastatur am Desktop: `1`–`4` Bereiche, `Leertaste` Lesemodus, `/` Suche.
