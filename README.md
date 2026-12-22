@@ -19,8 +19,10 @@ Gemini-Schlüssel werden nur im Browser des jeweiligen Geräts gespeichert.
 
 - Eine Datei (`index.html`), kein Build. `sw.js` cacht die Seite (network-first); bei Änderungen `CACHE` hochzählen.
 - Gemini-Modelle: Die App prüft einmal am Tag die Modellliste und wechselt auf die neueste **stabile**
-  Flash-/Flash-Lite-Version. Bei Tageslimit (429) des gründlichen Modells weicht sie aufs schnelle aus.
+  Flash-/Flash-Lite-Version. Standard ist das schnelle Modell, das gründliche wertet nur
+  Live-Gespräche am Ende aus. Bei Störung: einmal wiederholen, dann das andere Modell (`geminiJson`);
+  Fehler stehen in den Einstellungen unter „Letzte Gemini-Fehler“.
 - Natürliche Stimme (Einstellung): Gemini-TTS für Training/Buchgespräch, sonst die Stimme des Geräts.
 - Live-Gespräch: WebSocket `BidiGenerateContent`, Mikrofon als 16-kHz-PCM, Antwort als 24-kHz-PCM mit Mitschrift.
-  Das Live-Modell wird aus der Modellliste gesucht (bevorzugt „native-audio“) und gemerkt.
+  Live-Modell: automatisch das neueste oder in den Einstellungen gewählt; Wiedergabe mit 0,25 s Vorrat.
 - Tastatur am Desktop: `1`–`4` Bereiche, `Leertaste` Lesemodus, `/` Suche.
