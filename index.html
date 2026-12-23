@@ -2513,8 +2513,34 @@ async function liveModel() {
   return pick;
 }
 function liveBubble(cls, text) {
-  const log = $(live.ui.log), b = el("div", text, "bubble " + cls); log.append(b); log.scrollTop = 1e9; return b;
+  const log = $(live.ui.log), b = el("div", text, "bubble " + cls); log.append(b); return b;      // scrollen: siehe followChat
 }
+// ---- Gespräche laufen von selbst mit: Der Text wächst Stück für Stück, darum bei jeder Änderung nach unten scrollen –
+// im Gesprächsfenster und auf der Seite. Wer selbst scrollt (etwas nachlesen), hat 8 s Ruhe, danach geht es weiter.
+let chatHold = 0, chatFrame = 0;
+for (const ev of ["touchmove", "wheel"]) addEventListener(ev, () => { chatHold = Date.now() + 8000; }, { passive: true });
+function followChat(box) {
+  cancelAnimationFrame(chatFrame);
+  chatFrame = requestAnimationFrame(() => {
+    if (Date.now() < chatHold || !box.offsetParent) return;        // selbst gescrollt oder anderer Bereich offen
+    if (box.classList.contains("live-log")) box.scrollTop = box.scrollHeight;
+    const nav = $("nav").getBoundingClientRect(), r = box.getBoundingClientRect();
+    const top = document.querySelector(".topbar").getBoundingClientRect().bottom + 10;
+    const bottom = (nav.top > innerHeight / 2 ? nav.top : innerHeight) - 14;      // am Handy liegt die Leiste unten
+    const by = r.height > bottom - top || r.top < top ? r.top - top : Math.max(0, r.bottom - bottom);
+    if (Math.abs(by) > 1) scrollBy({ top: by, behavior: "smooth" });
+  });
+}
+for (const id of ["liveLog", "grLiveLog", "liveFeedback", "grLiveFeedback", "talkBox"]) {
+  new MutationObserver(() => followChat($(id))).observe($(id), { childList: true, characterData: true, subtree: true });
+  $(id).addEventListener("animationend", () => followChat($(id)));      // beim Einblenden stimmen die Maße noch nicht
+}
+// Bildschirm im Live-Gespräch anlassen (Android gibt die Sperre frei, sobald die App in den Hintergrund geht)
+async function liveWake() {
+  if (!live.on || document.hidden || !("wakeLock" in navigator) || (live.wake && !live.wake.released)) return;
+  try { const l = await navigator.wakeLock.request("screen"); if (live.on) live.wake = l; else l.release(); } catch {}
+}
+document.addEventListener("visibilitychange", liveWake);
 function liveSend(obj) { if (live.ws && live.ws.readyState === 1) live.ws.send(JSON.stringify(obj)); }
 function b64FromBytes(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 
@@ -2560,6 +2586,7 @@ async function liveConnect(ui, system, kick, resume) {
     Object.assign(live, { on: true, du: "", ki: "", log: [], duEl: null, kiEl: null, playEnd: 0, srcs: [], ui, kiTurn: false, kiLast: 0, userBuf: [], userSpeech: false, pend: [], retries: 0, skip: [] });
     $(ui.btn).classList.add("on"); $(ui.btn).textContent = "Gespräch beenden";
     $(ui.log).hidden = false; $(ui.log).replaceChildren(); $(ui.fb).hidden = true;
+    chatHold = 0; liveWake();
   }
   live.sys = system; live.kick = kick; live.setupOk = false;
   if (resume && !live.log.length) { const last = $(live.ui.log).lastChild; if (last && last.classList.contains("sys")) last.remove(); }   // altes „Verbinde …“ ersetzen
@@ -2727,6 +2754,7 @@ function liveStopPlayback() {
 }
 function liveEnd() {
   const wasOn = live.on; live.on = false;
+  if (live.wake) { live.wake.release().catch(() => {}); live.wake = null; }
   const ws = live.ws; live.ws = null;
   try { ws && ws.close(); } catch {}
   liveStopMic(); liveStopPlayback();
